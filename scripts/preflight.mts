@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { check, git, raw, managed, noLink, status, zlist, secretPath, Blocked } from './runtime.mts'
+import { relevant, reviewRefactor, treeAt } from './refactor.mts'
 
 function checkRounds(root:string) {
   const dir=join(root,'.git','git-pilot')
@@ -25,7 +26,7 @@ function review() {
   check(git(root,'worktree','list','--porcelain','-z').split('\0\0').filter(Boolean).length===1,
     'check_other_worktrees')
   const {values:a}=parseArgs({args:process.argv.slice(3), options:{
-    head:{type:'string'}, branch:{type:'string'}, base:{type:'string'}
+    head:{type:'string'}, branch:{type:'string'}, base:{type:'string'}, refactor:{type:'boolean'}
   }})
   const {head,base,branch}=a
   const oid=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
@@ -37,16 +38,21 @@ function review() {
   const refs=base?[head,'^'+base]:[head]
   const commits=git(root,'rev-list',...refs).split('\n').filter(Boolean)
   check(commits.length,'no_new_commits')
-  type Issue={rule:string,path:string}
+  type Issue={rule:string,path:string,line?:number,target?:string}
   const blocks:Issue[]=[], cautions:Issue[]=[]
   const seen=new Set<string>()
-  function mark(list:Issue[],rule:string,path:string) {
-    if(!seen.has(rule+'\0'+path))list.push({rule,path})
-    seen.add(rule+'\0'+path)
+  function mark(list:Issue[],rule:string,path:string,line?:number,target?:string) {
+    const key=[rule,path,line,target].join('\0')
+    if(!seen.has(key))list.push({rule,path,line,target})
+    seen.add(key)
   }
-  const block=(rule:string,path:string)=>mark(blocks,rule,path)
-  const warn=(rule:string,path:string)=>mark(cautions,rule,path)
-  const rootFiles=zlist(git(root,'ls-tree','-z','--name-only',head))
+  const block=(rule:string,path:string,line?:number,target?:string)=>mark(blocks,rule,path,line,target)
+  const warn=(rule:string,path:string,line?:number,target?:string)=>mark(cautions,rule,path,line,target)
+  const tree=treeAt(root,head)
+  const rootFiles=[...tree.keys()].filter(f=>!f.includes('/'))
+  const cache=new Map<string,string>()
+  let cachedBytes=0
+  let full=!!a.refactor || branch.startsWith('refactor/')
   const readme=rootFiles.find(n=>/^readme(?:\.md|\.rst|\.txt)?$/i.test(n))
   if(!readme) warn('readme_required_for_delivery','README.md')
   if(!rootFiles.includes('.gitignore'))warn('missing_ignore','.gitignore')
@@ -100,9 +106,20 @@ function review() {
       const name=objects.get(id)??'commit/'+id.slice(0,12)
       if(kind==='commit'){
         const v=body.toString()
-        texts(v.slice(v.indexOf('\n\n')+2),name)
+        const message=v.slice(v.indexOf('\n\n')+2)
+        texts(message,name)
+        if((base||id===head) && (/^(?:refactor(?:\([^)]+\))?!?:|\w+(?:\([^)]+\))?!:)/.test(message)
+            || /^BREAKING[ -]CHANGE:/m.test(message)))
+          full=true
       }else if(body.includes(0))warn('binary_manual_review',name)
-      else texts(body.toString('utf8'),name)
+      else {
+        const text=body.toString('utf8')
+        texts(text,name)
+        if(relevant(name) && body.length<=1024*1024 && cachedBytes+body.length<=32*1024*1024){
+          cache.set(id,text)
+          cachedBytes+=body.length
+        }
+      }
     }
     pending=[]
     pendingBytes=0
@@ -120,12 +137,13 @@ function review() {
     }
   })
   flush()
+  const refactor=reviewRefactor(root,tree,base,paths,cache,full,block,warn)
   checkRounds(root)
   check(git(root,'rev-parse','HEAD')===head && git(root,'symbolic-ref','HEAD')==='refs/heads/'+branch &&
     !status(root),'workspace_changed_during_check')
   const result=blocks.length?'blocked':cautions.length?'manual_review':'ready_for_review'
   console.log(JSON.stringify({status:result,branch,head,base:base??null,commits:commits.length,
-    changedPaths:paths.size,blobs:objects.size,blockCount:blocks.length,reviewCount:cautions.length,
+    changedPaths:paths.size,blobs:objects.size,refactor,blockCount:blocks.length,reviewCount:cautions.length,
     blocked:blocks.slice(0,100),review:cautions.slice(0,100)}))
   process.exitCode=blocks.length?2:cautions.length?3:0
 }
