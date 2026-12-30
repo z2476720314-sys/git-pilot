@@ -211,3 +211,17 @@ test('an optional dynamic import and an unresolved target ask for review, not de
   assert.ok(r.has('missing_relative_import','extra.mts'))
   assert.ok(r.has('removed_import','main.mts'))
 })
+
+test('strings, comments and a deprecation-matching regex are not real module consumers',t=>{
+  const {base,run}=fixture(t)
+  base({
+    'tests/check.mts':[
+      "const fixture = \"void import('./missing.mjs')\"",
+      "const sample = \"x = require('./old.ts')\"",
+      "const count = 1 // import('./debug.mts')",
+    ].join('\n'),
+    'scripts/rules.mts':"export const pattern = /@deprecated\\b|\\bDeprecationWarning\\b/\n",
+  })
+  const r=run(undefined,true)
+  assert.equal(r.code,0,JSON.stringify(r.data))
+})

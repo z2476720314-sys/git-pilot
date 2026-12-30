@@ -154,6 +154,12 @@ function pythonTargets(file: string, spec: string) {
   return (prefix ? [local] : [local,stem]).flatMap(name=>[name+'.py',name+'/__init__.py'])
 }
 
+// Consume quoted examples and comments before considering calls on the same line.
+// Literal arguments only. Computed imports are deliberately left for project tooling.
+const callTokens = /\/\/.*|\/\*.*?(?:\*\/|$)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|(?<![\w$.])(?:require|import)\(\s*(['"])([^'"]+)\1\s*\)/g
+const deprecatedComment = /^[ \t]*(?:\/\/+|\/\*+|\*|#)[ \t]*@deprecated\b/im
+const deprecatedPython = /\bwarnings\.warn\([^)]*\bDeprecationWarning\b/
+
 function codeRefs(index: Index, file: string, text: string, previous?: Index, block?: Report, warn?: Report,
                   full=false) {
   let comment=false
@@ -173,8 +179,9 @@ function codeRefs(index: Index, file: string, text: string, previous?: Index, bl
       }
       const fixed = statement.match(/^(?:import|export)\s+(?:[^"'\x60;]*?\bfrom\s*)?["']([^"']+)["']/)
       if (fixed) imports(index,file,fixed[1],i+1,previous,block,warn,full)
-      for(const match of row.matchAll(/(?:^|[=(,;\s])(?:require|import)\(\s*['"]([^"']+)['"]\s*\)/g))
-        imports(index,file,match[1],i+1,previous,warn,warn,full)
+      for(const match of row.matchAll(callTokens)){
+        if(match[2])imports(index,file,match[2],i+1,previous,warn,warn,full)
+      }
     }
     if(file.endsWith('.py')){
       const spec = row.match(/^(?:from\s+([.\w]+)\s+import\b|import\s+([.\w]+))/)
@@ -281,7 +288,8 @@ export function reviewRefactor(
     if(source.test(file)){
       codeRefs(now,file,body,old,block,warn,full||changed.has(file))
       if (!tests.test(file)) {
-        const retired = (full||changed.has(file)) && body.match(/@deprecated\b|\bDeprecationWarning\b/)
+        const retired = (full||changed.has(file)) &&
+          (body.match(deprecatedComment) || (file.endsWith('.py') && body.match(deprecatedPython)))
         if(retired)warn('deprecated_marker',file,body.slice(0,retired.index).split('\n').length)
         const twin=duplicates.get(id)
         if (body.trim() && twin && (full||changed.has(file)||changed.has(twin)))
