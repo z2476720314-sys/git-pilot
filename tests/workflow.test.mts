@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, readFileSync, realpathSync, rmSync, lstatSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, writeFileSync, readFileSync, realpathSync, rmSync, lstatSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -48,7 +48,7 @@ function fixture(t: TestContext) {
 
 test('an unchanged path in a mixed list never leaves a partial index',t=>{
   const {root,git,local,stage}=fixture(t)
-  writeFileSync(join(root,'README.md'),'# Receipt Audit\n')
+  writeFileSync(join(root,'README.md'),'# Git Pilot fixture\n')
   const before=git('write-tree')
   // Return code and the real index both matter.
   const args=stage(['README.md','AGENTS.md'])
@@ -88,4 +88,75 @@ test('review drift in the queue head can be isolated without losing a later subm
   assert.equal(readFileSync(join(root,'engine.mts'),'utf8'),'// edit after review\n')
   assert.equal(git('status','--porcelain'),'?? engine.mts')
   assert.equal(git('rev-list','--count','HEAD'),'2')
+})
+
+test('self-check reads the installed Git Pilot project without claiming or changing it',()=>{
+  const py=process.platform==='win32'?'py':'python3'
+  function read(script:string,...args:string[]){
+    const r=spawnSync(py,[...(process.platform==='win32'?['-3']:[]),'-B',join(home,'scripts',script),home,...args],{
+      cwd:home,encoding:'utf8',timeout:20000,windowsHide:true,
+      env:{...process.env,GIT_ALLOW_PROTOCOL:'file',GIT_OPTIONAL_LOCKS:'0',PYTHONUTF8:'1'}
+    })
+    return {exit:r.status,info:JSON.parse(r.stdout)}
+  }
+  const instructions=readFileSync(join(home,'AGENTS.md'),'utf8')
+  assert.ok(instructions.startsWith('<!-- git-pilot:v1 -->'))
+  assert.notEqual(instructions,readFileSync(join(home,'assets','AGENTS.md'),'utf8'))
+  const before=read('init_project.py','--fact','multi-module')
+  if(!existsSync(join(home,'.git'))){
+    // A portable archive is never silently turned into a new repository.
+    assert.equal(before.exit,2)
+    assert.equal(before.info.status,'blocked')
+    assert.ok(!existsSync(join(home,'.git')))
+    return
+  }
+  assert.equal(before.exit,0)
+  assert.equal(before.info.status,'managed')
+  assert.deepEqual(before.info.created,[])
+  const git=(...args:string[])=>execFileSync('git',['--no-optional-locks','-C',home,...args],{
+    encoding:'utf8',windowsHide:true,timeout:20000
+  }).trim()
+  const ref=git('rev-parse','HEAD')
+  const branch=git('branch','--show-current')
+  const index=git('status','--porcelain=v1','--untracked-files=all')
+  // Acceptance checkouts use detached HEAD. Only the primary runs inspect.
+  if(branch){
+    const seen=read('local_git.py','inspect')
+    assert.equal(seen.exit,0)
+    assert.equal(seen.info.head,ref)
+    assert.equal(seen.info.branch,branch)
+    assert.equal(realpathSync(seen.info.primary),realpathSync(home))
+    assert.equal('ticket' in seen.info,false)
+    assert.equal('holder' in seen.info.coordination,false)
+  }
+  assert.equal(git('rev-parse','HEAD'),ref)
+  assert.equal(git('status','--porcelain=v1','--untracked-files=all'),index)
+})
+
+test('a handoff preserves edits and only an approved fast-forward completes the local task',t=>{
+  const {root,local,git,stage,head,auth}=fixture(t)
+  const file='fixture.mts'
+  writeFileSync(join(root,file),'export const version = 1\n')
+  local(stage([file]))
+  const tree=git('write-tree')
+  const branch=git('branch','--show-current')
+  local(['handoff',...auth,'--note','review staged change'])
+  const next=local(['claim'])
+  assert.equal(next.branch,branch)
+  assert.equal(next.head,head)
+  assert.equal(next.staged,1)
+  assert.equal(local(['renew',...auth],2).reason,'writer_not_owner')
+  const owner=['--ticket',next.ticket]
+  const saved=local(['save',...owner,'--branch',branch,'--base',head,'--tree',tree,
+    '--file',file,'--message','test: verify a local checkpoint'])
+  assert.equal(local(['finish',...owner],2).reason,'handoff_until_integrated')
+  const integrate=['integrate',...owner,'--base',saved.head,'--approved-target',saved.head]
+  assert.equal(local([...integrate,'--main',saved.head],2).reason,'main_changed')
+  assert.equal(git('rev-parse','main'),head)
+  assert.equal(local([...integrate,'--main',head]).status,'integrated')
+  assert.equal(local(['finish',...owner]).status,'done')
+  assert.equal(git('branch','--show-current'),'main')
+  assert.equal(git('rev-parse','HEAD'),saved.head)
+  assert.equal(git('status','--porcelain'),'')
+  assert.equal(git('remote'),'')
 })

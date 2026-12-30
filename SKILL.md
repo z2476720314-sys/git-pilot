@@ -1,6 +1,6 @@
 ---
 name: git-pilot
-description: 新建独立软件项目时主动管理 Git。对 git-pilot 或 new-project-git 标记的项目，开发、跨 Agent 接手、文件并行、同一需求多方案对比、README 写作、提交、GitHub 推送、PR、版本与发布维护时使用。未采用的旧项目不自动管理。用户单独问文档或 GitHub 规范时只读参考，不建仓。
+description: 开发或回归测试 Git Pilot 自身时，从本技能的项目根开始。新建独立软件项目时主动管理 Git。对 git-pilot 或 new-project-git 标记的项目，开发、跨 Agent 接手、文件并行、同一需求多方案对比、README 写作、提交、GitHub 推送、PR、版本与发布维护时使用。未采用的旧项目不自动管理。用户单独问文档或 GitHub 规范时只读参考，不建仓。
 ---
 
 # Git Pilot
@@ -9,6 +9,7 @@ description: 新建独立软件项目时主动管理 Git。对 git-pilot 或 new
 
 ## 先确认适用范围
 
+- 若任务目标是开发或测试 Git Pilot 本身，本技能目录就是默认测试项目。先按本仓库的 [自测说明](README.md) 检查本地根和运行回归，使用本仓库自己的脚本管理改动。会改写测试历史的场景使用隔离临时仓库。普通项目继续使用各自目录。
 - 仅对用户明确新建的独立源码项目初始化。旧项目没有 Git 也不自动纳入。在旧项目里新增模块、功能或版本，遵循原约定。
 - 后续仅在根目录 AGENTS.md 首行为 `<!-- git-pilot:v1 -->` 或兼容标记 `<!-- new-project-git:v1 -->` 且 Git 根一致时启用。不批量迁移。只读任务不申请写入权。
 - 先读项目指令，尊重禁止提交、只读和授权边界。新能力使用 Node.js 24+ 直接执行 TypeScript，无需安装 npm 依赖。既有初始化、本地 Git 与交接命令沿用 Python 3，共用同一份协调状态。写入前读[执行手册](references/branches.md)。若入口不可用或检查拒绝，先修复依赖或保留现场，不能改用原生 Git 命令绕过占用限制。
