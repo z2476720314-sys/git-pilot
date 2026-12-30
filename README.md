@@ -36,6 +36,14 @@ node scripts/versions.mts $repo audit --head $sha
 
 输出会分别列出提交历史、分支名、标签、更新日志与需要核实的内容。默认不联网。要比对已确认的远端，另加 `--remote origin`。只有授权的分支和标签才会推送。详见[版本维护手册](references/versions.md)和[更新记录](CHANGELOG.md)。
 
+## GitHub 发布
+
+GitHub Auto Publisher 的发布能力已整合到 Git Pilot。旧版的独立脚本入口已由当前工作流替代，无需同时运行。原始提交和测试可从 [1.0.1 的历史快照](https://github.com/z2476720314-sys/git-pilot/tree/91146be55ff9591a69208ec868ecc33f93635003) 追溯。
+
+- 本地提交分别检查工作区、暂存 Git 对象和最终提交。需要 Node.js 24 以上。
+- 经过授权的单分支交付使用 `scripts/publish.mts` 的 plan、push 和 verify。目标绑定完整提交，允许多个本地提交一起发布，支持首次建立远端分支，无需为普通推送修改版本号。
+- 发布器按已配置的 GitHub HTTPS 地址、noreply 身份和 GitHub CLI 登录核对目标。仅写入一次，失败或回执未知时保留结果。详见[安全推送与迁移](references/publishing.md)。
+
 ## 用自身做回归
 
 本仓库同时是 Git Pilot 的开发目录和默认回归测试项目。修改本技能时，从安装目录读取 [项目规则](AGENTS.md) 和 [技能入口](SKILL.md)，使用这里的脚本管理这里的提交。不要把测试写入其他应用仓库。面向普通新项目生成的规则保存在 [项目模板](assets/AGENTS.md)，不包含本仓库专属测试约定。

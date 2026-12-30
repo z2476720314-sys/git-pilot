@@ -10,7 +10,7 @@ export function check(condition: unknown, code: string): asserts condition {
 }
 export const nonce = (bytes = 20) => randomBytes(bytes).toString('hex')
 export const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
-export const gitEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0',
+export const gitEnv: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0',
   GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', LC_ALL: 'C' }
 
 export function raw(root: string, args: string[], input?: Buffer | string): Buffer {
@@ -53,8 +53,8 @@ export function managed(path: string) {
 export const secretPath = (name: string) => {
   const file = basename(name).toLowerCase()
   if (/^\.env($|\.)/.test(file)) return !['.env.example','.env.template','.env.sample'].includes(file)
-  return /(^|\/)(\.git|\.codex_backup|\.ssh|\.aws|\.kube|\.venv|secrets|browser-profile|backups|node_modules|__pycache__|logs)(\/|$)/i.test(name)
-    || /^(credentials\.json|secrets\.json|cookies\.json|id_rsa|id_ed25519|\.pypirc|\.netrc)$|\.(key|pem|pfx|p12|sqlite3?|db|log|bak|local)$/i.test(file)
+  return /(^|\/)(\.git|\.codex_backup|\.ssh|\.aws|\.azure|\.kube|\.venv|venv|secrets|browser-profiles?|backups|node_modules|__pycache__|logs|caches?|cookies|sessions|user-data-dir)(\/|$)/i.test(name)
+    || /^(credentials(?:\.json)?|secrets\.json|cookies\.json|session\.json|subscription\.json|id_rsa|id_dsa|id_ed25519|\.pypirc|\.npmrc|\.netrc)$|\.(key|pem|pfx|p12|sqlite3?|db|log|bak|backup|cache|swp|tmp|local)$/i.test(file)
 }
 export const canonical = (s: string) => s.normalize('NFC').toLowerCase()
 export function exact(root: string, name: string): string {

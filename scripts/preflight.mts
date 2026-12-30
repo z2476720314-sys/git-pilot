@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { check, git, raw, managed, noLink, status, zlist, secretPath, Blocked } from './runtime.mts'
 import { relevant, reviewRefactor, treeAt } from './refactor.mts'
 import { audit } from './history.mts'
+import { bytesIssue, privacyIssue } from './privacy.mts'
 
 function historyPath(rule:string,name:string){
   if(rule.includes('branch') || rule==='check_remote_history') return 'refs/heads/'+name
@@ -103,6 +104,8 @@ function review() {
   const localMachine=/(?:[a-z]:[\\/]+users[\\/]+[^/\s\\]+|\/(?:Users|home)\/[^\s/]+)\//i
   const assignment=/(?:api[_-]?key|(?:client[_-]?)?secret|password|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*["']?([^\s"'\x60;,#]{8,})/ig
   const texts=(value:string,path:string)=>{
+    const issue=privacyIssue(value)
+    if(issue)block(issue==='privacy_secret'?'possible_secret':issue,path)
     if(suspicious.test(value))block('possible_secret',path)
     if(localMachine.test(value.replaceAll('\\','/')))warn('machine_path',path)
     for(const m of value.matchAll(assignment)){
@@ -134,7 +137,11 @@ function review() {
         if((base||id===head) && (/^(?:refactor(?:\([^)]+\))?!?:|\w+(?:\([^)]+\))?!:)/.test(message)
             || /^BREAKING[ -]CHANGE:/m.test(message)))
           full=true
-      }else if(body.includes(0))warn('binary_manual_review',name)
+      }else if(body.includes(0)){
+        const issue=bytesIssue(body)
+        if(issue)block(issue,name)
+        warn('binary_manual_review',name)
+      }
       else {
         const text=body.toString('utf8')
         texts(text,name)

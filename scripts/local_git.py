@@ -98,6 +98,15 @@ def identity(root):
     return opts
 
 
+def scan(root, mode, ref, files):
+    scanner = Path(__file__).resolve().with_name("privacy.mts")
+    result = subprocess.run(["node", str(scanner), str(root), mode, ref, *files],
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+    code = result.stdout.decode("ascii", "replace").strip()
+    guard(result.returncode == 0 and code == "checked",
+          code if re.fullmatch(r"[a-z_]{1,60}", code) else "privacy_scan_failed")
+
+
 def commit(root, meta, args):
     expected = (args.branch, args.base)
     guard(current(root) == expected, "branch_or_head_changed")
@@ -105,8 +114,12 @@ def commit(root, meta, args):
     guard(paths == staged(root), "review_file_scope")
     guard(all(allowed(path) for path in paths), "private_or_generated_path")
     guard(read(root, "write-tree") == args.tree, "staged_tree_changed")
+    scan(root, "tree", args.tree, args.file)
     guard(args.message.strip() and "\n" not in args.message and "\r" not in args.message,
           "invalid_message")
+    for hook in ("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"):
+        hook_path = root / read(root, "rev-parse", "--git-path", "hooks/" + hook)
+        guard(not hook_path.is_file(), "review_active_commit_hook")
     if args.branch == "main":
         guard(not read(root, "remote"), "use_task_branch")
     opts = identity(root)
@@ -116,6 +129,8 @@ def commit(root, meta, args):
         guard(Path(folder).resolve().parent == meta.resolve(), "unexpected_temp_path")
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(folder) / "index"),
                    GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1")
+        for key in ("EMAIL", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+            env.pop(key, None)
         def isolated(*argv):
             return subprocess.run(["git", "-C", str(root), *argv], env=env,
                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
@@ -131,8 +146,10 @@ def commit(root, meta, args):
         parents = [] if args.base == "unborn" else [args.base]
         guard(branch == args.branch and head != args.base and result.returncode == 0
               and read(root, "rev-list", "--parents", "-n", "1", head).split() == [head, *parents]
-              and read(root, "rev-parse", head + "^{tree}") == args.tree,
+              and read(root, "rev-parse", head + "^{tree}") == args.tree
+              and read(root, "show", "-s", "--format=%B", head) == args.message.strip(),
               "unconfirmed_check_head")
+        scan(root, "commit", head, args.file)
         return head
 
 
@@ -189,6 +206,7 @@ def dispatch(root, meta, args, state):
                      "--no-renames", "-uall", "--", *args.file)
         changed = {row[3:] for row in delta.split("\0") if row}
         guard(changed == set(args.file), "include_unchanged_path")
+        scan(root, "worktree", "-", args.file)
         args.started = True
         read(root, "--literal-pathspecs", "add", "--", *args.file)
         guard(staged(root) == set(args.file), "check_staged_paths")

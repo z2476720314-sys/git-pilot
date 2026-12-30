@@ -105,7 +105,7 @@ $verifyDir = $v.coordination.verify.path
 推送前必须先完成[文档与 GitHub 手册](github.md)的文件检查。重构和重大迭代还需按[专项手册](refactoring.md)复核废弃项、依赖、配置和引用。即使没有远端，也应在本地合入前使用候选 SHA 与已记录基线运行完整检查。修复后重新验证实际入口及最新提交，再申请合入。
 
 - 只有在授权范围内才建仓、推送、提 PR、合并、删分支、打标签、发包或部署。核对目标仓库与可见性、已审完整历史、远端基线和检查状态。新仓先明确首次要交付的完整版本，禁止仅推脚手架后报告完成。
-- 已有远端默认推同名任务分支。锁定无凭据的目标 URL、目标分支、预期旧 SHA 和获准的完整新 SHA。基线漂移就停止。普通推送一次 `git -c push.followTags=false push --porcelain $verifiedUrl "${approvedSha}:refs/heads/$branch"`。按 `git ls-remote --exit-code --heads $verifiedUrl "refs/heads/$branch"` 只读回目标。回执未知保留任务，不自动重提。
+- 已有远端默认推同名任务分支。按[单分支发布手册](publishing.md)使用计划摘要和完整提交 SHA，结果不明时只按目标核对。多分支、标签遵循[版本手册](versions.md)。不得重复推送或绕过阻断。
 - 通过 GitHub 插件或 gh 按仓库、源、目标查现有 PR，复用同一任务的 PR。记录范围、测试、风险、回滚。合并需单独授权并核对 PR 头、评审和检查。核实 PR 已 MERGED，记录合并 SHA。Squash 时它可能不同于原任务 SHA。
 - 本地合入使用 `integrate --ticket 当前凭证 --base 任务SHA --main 本地主线旧SHA --approved-target 获准目标SHA`。仅限干净工作区、任务分支和已授权快进。纯本地目标为已验收任务 SHA。GitHub 合并后先核实 PR 回执和对应主线，按需更新 origin/main，确认一致后再附加 `--merged-pr`，目标为已核对的 origin/main。该选项仅声明已完成外部核实，不代替 GitHub 检查。命令不发起网络写入、不删除分支。
 - 复核主线真实入口和最终提交。清理分支前查独有提交、合并状态、占用及删除授权，不按年龄或名字强删。发布沿用项目版本规则与现有渠道，分别核实远端、下载包和本机运行版本。回退走新提交，保留历史。
