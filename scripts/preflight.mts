@@ -1,9 +1,16 @@
-/** Local inspection of the exact commit range. No fetch, push or automatic remediation. */
+/** Inspect committed objects. Only an explicit --remote enables a read-only ref lookup. */
 import { parseArgs } from 'node:util'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { check, git, raw, managed, noLink, status, zlist, secretPath, Blocked } from './runtime.mts'
 import { relevant, reviewRefactor, treeAt } from './refactor.mts'
+import { audit } from './history.mts'
+
+function historyPath(rule:string,name:string){
+  if(rule.includes('branch') || rule==='check_remote_history') return 'refs/heads/'+name
+  if(rule.includes('tag') && !rule.includes('without_tag') && rule!=='remote_tag_not_local')return 'refs/tags/'+name
+  return rule==='review_multiple_roots'?'HEAD':'CHANGELOG.md'
+}
 
 function checkRounds(root:string) {
   const dir=join(root,'.git','git-pilot')
@@ -26,7 +33,8 @@ function review() {
   check(git(root,'worktree','list','--porcelain','-z').split('\0\0').filter(Boolean).length===1,
     'check_other_worktrees')
   const {values:a}=parseArgs({args:process.argv.slice(3), options:{
-    head:{type:'string'}, branch:{type:'string'}, base:{type:'string'}, refactor:{type:'boolean'}
+    head:{type:'string'}, branch:{type:'string'}, base:{type:'string'}, refactor:{type:'boolean'},
+    remote:{type:'string'}, keep:{type:'string',multiple:true}
   }})
   const {head,base,branch}=a
   const oid=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
@@ -37,7 +45,22 @@ function review() {
   if(base) check(oid.test(base) && git(root,'merge-base',base,head)===base,'base_not_ancestor')
   const refs=base?[head,'^'+base]:[head]
   const commits=git(root,'rev-list',...refs).split('\n').filter(Boolean)
-  check(commits.length,'no_new_commits')
+  if(!commits.length){
+    // A tag-only publication can still have missing or conflicting refs.
+    check(a.remote,'no_new_commits')
+    const history=audit(root,head,branch,{remote:a.remote,keep:a.keep,checkObjects:true})
+    check(history.target==='same','verify_remote_baseline')
+    check(git(root,'rev-parse','HEAD')===head && git(root,'symbolic-ref','HEAD')==='refs/heads/'+branch &&
+      !status(root),'workspace_changed_during_check')
+    checkRounds(root)
+    const issues=history.findings.map(f=>({rule:f.rule,path:historyPath(f.rule,f.name),target:f.name,level:f.level}))
+    const blocked=issues.filter(f=>f.level==='block')
+    const review=issues.filter(f=>f.level==='review')
+    console.log(JSON.stringify({status:history.status,branch,head,base,commits:0,changedPaths:0,blobs:0,
+      history,blocked,review,blockCount:blocked.length,reviewCount:review.length}))
+    process.exitCode=blocked.length?2:review.length?3:0
+    return
+  }
   type Issue={rule:string,path:string,line?:number,target?:string}
   const blocks:Issue[]=[], cautions:Issue[]=[]
   const seen=new Set<string>()
@@ -138,12 +161,19 @@ function review() {
   })
   flush()
   const refactor=reviewRefactor(root,tree,base,paths,cache,full,block,warn)
+  const history=audit(root,head,branch,{remote:a.remote,keep:a.keep,checkObjects:!base})
+  if(base && history.remoteHead && history.remoteHead!==base && history.target!=='same')
+    block('verify_remote_baseline',branch)
+  for(const issue of history.findings){
+    const report=issue.level==='block'?block:warn
+    report(issue.rule,historyPath(issue.rule,issue.name),undefined,issue.name)
+  }
   checkRounds(root)
   check(git(root,'rev-parse','HEAD')===head && git(root,'symbolic-ref','HEAD')==='refs/heads/'+branch &&
     !status(root),'workspace_changed_during_check')
   const result=blocks.length?'blocked':cautions.length?'manual_review':'ready_for_review'
   console.log(JSON.stringify({status:result,branch,head,base:base??null,commits:commits.length,
-    changedPaths:paths.size,blobs:objects.size,refactor,blockCount:blocks.length,reviewCount:cautions.length,
+    changedPaths:paths.size,blobs:objects.size,refactor,history,blockCount:blocks.length,reviewCount:cautions.length,
     blocked:blocks.slice(0,100),review:cautions.slice(0,100)}))
   process.exitCode=blocks.length?2:cautions.length?3:0
 }
