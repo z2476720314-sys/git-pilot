@@ -21,7 +21,8 @@ description: 开发或回归测试 Git Pilot 自身时，从本技能的项目�
 - 首次可用版本、安装方式或用户行为变化、写 README、推送、PR、合并与版本维护，主动读[文档与 GitHub 手册](references/github.md)。用源码和运行证据写作，先看 [README 提纲](assets/README.template.md)，按需取用 [PR 模板](assets/pull_request_template.md) 和 [更新记录模板](assets/CHANGELOG.template.md)。不能把模板占位符直接发布。
 - 重大迭代、重构、删除或替换模块、调整依赖、配置、命令与 API 时，主动执行[重构清理与验收](references/refactoring.md)。先追查调用方、动态加载和兼容约定。在授权范围内清理本次确认废弃的代码、文件和依赖，同步修正配置、文档及回归测试。不能证实的候选保留并说明。
 - 首次可用、行为变更、版本更新和推送时主动读[版本历史手册](references/versions.md)。使用 [versions.mts](scripts/versions.mts) 在根目录 CHANGELOG.md 累计面向用户的变更。仅在已授权且版本边界已核实后归档、创建附注标签。保留原始提交关系，分别核对提交、分支名、日志、标签和 Release。首次推送复核全部可达历史，检查尚未合入的独有提交及应保留的分支。禁止把无关分支或标签整批推送。
-- 每次对外推送前用 [preflight.mts](scripts/preflight.mts) 检查待推提交范围及历史文件，处理阻断项和待复核项。再由主会话按授权使用 GitHub 插件、Git 或 gh。不能用本地成功代替远端回执。
+- GitHub 单分支推送统一使用[发布手册](references/publishing.md)和 [publish.mts](scripts/publish.mts)。预览后绑定仓库、分支和完整 SHA。发布器不再提交文件。结果不明时仅 verify，不重提。多分支或标签按独立授权走版本手册，禁止两套推送重复执行。
+- 每次对外推送前用 [preflight.mts](scripts/preflight.mts) 检查待推提交范围及历史文件，处理阻断项和待复核项。单分支发布器已内置预检。主会话按授权操作，PR 和合并可用 GitHub 插件或 gh。不能用本地成功代替远端回执。
 
 ## 主动选档
 
