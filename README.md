@@ -2,6 +2,40 @@
 
 Git Pilot 是一个用于本地 Git 协作的 Agent Skill。它根据风险选择分支与验收方式，在同一主工作树协调文件分工、交接、阶段提交和 GitHub 交付。
 
+## 快速开始
+
+适合用 Codex 等支持 Agent Skills 的工具开发新项目，也可以继续维护已经采用 Git Pilot 的项目。单机协作共享一个开发工作树，按文件登记并行工作。仅在必要的独立验收或方案试做时创建临时检出。
+
+**环境**　Git、Node.js 24 以上和 Python 3.10 以上。内置命令不需要安装 npm 依赖。GitHub 交付还需要已获授权的 GitHub 插件或 CLI。本机验证环境为 Windows、Node.js 26、Python 3.14 和 Git 2.55。
+
+在 PowerShell 中安装到当前用户的技能目录。若已有同名目录，应先检查已有修改和来源，保留原目录。
+
+```powershell
+$skills = Join-Path $HOME '.agents/skills'
+$target = Join-Path $skills 'git-pilot'
+if (Test-Path -LiteralPath $target) { throw '请先核对已有安装' }
+New-Item -ItemType Directory -Path $skills -Force | Out-Null
+git clone https://github.com/z2476720314-sys/git-pilot.git $target
+```
+
+新会话中可以直接描述项目，也可以显式调用技能。
+
+> 使用 $git-pilot 创建一个本地工具，按任务维护 Git，未经授权不向远端写入。
+
+Skill 会核对目录、评估复杂度、选择任务分支、验证并在本地保存。既有未标记的项目不会被自动迁移。并发控制对遵守同一协议的 Agent 生效，无法拦截其他工具绕过入口的写入。不会安装后台服务或更改全局 Git 配置。
+
+## 多次本地开发后第一次推送
+
+在 Git Pilot 自身仓库的根目录运行下面的只读检查。其他受管项目可将脚本路径替换为实际安装路径，项目参数改为其主目录。
+
+```powershell
+$repo = (Get-Location).Path
+$sha = git rev-parse HEAD
+node scripts/versions.mts $repo audit --head $sha
+```
+
+输出会分别列出提交历史、分支名、标签、更新日志与需要核实的内容。默认不联网。要比对已确认的远端，另加 `--remote origin`。只有授权的分支和标签才会推送。详见[版本维护手册](references/versions.md)和[更新记录](CHANGELOG.md)。
+
 ## 用自身做回归
 
 本仓库同时是 Git Pilot 的开发目录和默认回归测试项目。修改本技能时，从安装目录读取 [项目规则](AGENTS.md) 和 [技能入口](SKILL.md)，使用这里的脚本管理这里的提交。不要把测试写入其他应用仓库。面向普通新项目生成的规则保存在 [项目模板](assets/AGENTS.md)，不包含本仓库专属测试约定。
