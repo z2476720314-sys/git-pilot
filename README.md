@@ -24,3 +24,18 @@ node --test "tests/*.test.mts"
 1. 先看[分支和本地操作](references/branches.md)。已有任务直接接续，独立任务从已确认基线开短分支。只有协调者可以操作正式 Git 暂存区。
 2. 同时开发不同文件或比较多种方案时，遵循[协作手册](references/collaboration.md)。文件预约属于协作协议，无法限制绕过工具的直接写入。
 3. 对外交付前按[文档与 GitHub 手册](references/github.md)核对实际差异和远端目标。本地测试不会自动触发 GitHub 推送、PR、合并或发版。
+
+## 重构后的检查
+
+重大迭代完成后，按[重构清理与验收](references/refactoring.md)核对旧入口、依赖、配置和文档。以下命令在项目主工作树执行，使用本地 main 作为已确认的旧基线。若已经合入主线，改用先前记录的基线 SHA。
+
+```powershell
+$project = (Get-Location).Path
+$branch = git branch --show-current
+$head = git rev-parse HEAD
+$base = git rev-parse main
+if (!$base -or !$head -or $base -eq $head) { throw '请使用重构前的真实基线' }
+node scripts/preflight.mts $project --branch $branch --head $head --base $base --refactor
+```
+
+结果 0 表示未发现自动检查问题，2 表示阻断，3 表示仍需逐项复核。脚本只查看已提交的本地对象，不删除文件、不自动安装依赖或执行仓库里的命令。输出中的 `refactor` 显示覆盖范围，部分规则会给出行号和目标。项目实际构建、运行、接口验收依然必要。
