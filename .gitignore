@@ -1,0 +1,18 @@
+# Git Pilot 自身的本地状态和测试产物
+.codex_backup/
+.env
+.env.*
+*.log
+*.sqlite*
+*.db
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+coverage/
+dist/
+*.tsbuildinfo
+*.zip
+.DS_Store
+Thumbs.db

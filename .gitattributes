@@ -1,0 +1,7 @@
+* text=auto
+*.md text eol=lf
+*.py text eol=lf
+*.mts text eol=lf
+*.yaml text eol=lf
+assets/gitignore text eol=lf
+assets/gitattributes text eol=lf
