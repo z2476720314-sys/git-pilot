@@ -225,3 +225,25 @@ test('strings, comments and a deprecation-matching regex are not real module con
   const r=run(undefined,true)
   assert.equal(r.code,0,JSON.stringify(r.data))
 })
+
+test('a still present but retired package command and outdated README need review',t=>{
+  const {base,history,run}=fixture(t)
+  const old=base({
+    'scripts/export-v1.mjs':'console.log("v1")\n',
+    'package.json':JSON.stringify({scripts:{start:'node scripts/export-v1.mjs'}}),
+    'README.md':'# Export\n\nRun node scripts/export-v1.mjs\n'
+  })
+  history({
+    'scripts/export-v2.mjs':'console.log("v2")\n',
+    'package.json':JSON.stringify({scripts:{start:'node scripts/export-v2.mjs'}}),
+  },'refactor: replace CLI')
+  const scan=run(old,true)
+  assert.equal(scan.code,3)
+  assert.ok(scan.has('retired_entry_retained','scripts/export-v1.mjs'))
+  assert.ok(scan.findings.some(x=>x.rule==='retired_entry_in_docs' && x.path==='README.md' && x.line===3))
+  history({'package.json':JSON.stringify({scripts:{start:'node scripts/export-v2.mjs',compat:'node scripts/export-v1.mjs'}})},'chore: keep old interface')
+  assert.equal(run(old,true).code,0)
+  history({'scripts/export-v1.mjs':null,'package.json':JSON.stringify({scripts:{start:'node scripts/export-v2.mjs'}}),
+    'README.md':'# Export\n\nRun node scripts/export-v2.mjs\n'},'refactor: retire old interface')
+  assert.equal(run(old,true).code,0)
+})
