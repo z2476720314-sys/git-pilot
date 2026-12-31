@@ -159,6 +159,8 @@ def acquire(s, args, data):
             if s["state"] == "done":
                 guard(not data["changes"], "review_existing_edits")
             s.update(task=task, note="", verify=None)
+            for key in ("reviews", "reviewAuthors", "reviewStrict", "reviewBlocks"):
+                s.pop(key, None)
     ticket = secrets.token_hex(24)
     s.update(state="active", holder=fingerprint(ticket))
     bind(s, data)
@@ -184,17 +186,32 @@ def release(s, args, data):
     s.pop("holder", None)
 
 
+def require_review(s, phase, branch, base, head):
+    receipt = s.get("reviews", {}).get(phase, {})
+    guard(receipt.get("status") == "passed" and receipt.get("head") == head
+          and receipt.get("branch") == branch and receipt.get("base") == base,
+          phase + "_review_required")
+
+
 def integrate(root, s, args, data):
     """Only fast-forward the same primary checkout to a separately approved commit."""
     guard(not data["changes"] and data["branch"] == s["task"] and
           data["head"] == args.base, "review_task_before_integration")
     guard(output(root, "rev-parse", "refs/heads/main") == args.main,
           "main_changed")
+    guard(not s.get("reviewBlocks", {}).get("push:" + args.base), "push_changes_unresolved")
     target = args.approved_target
     if data["has_remote"]:
         guard(args.merged_pr and output(root, "rev-parse", "refs/remotes/origin/main") == target,
               "verify_merged_pr_and_origin_main")
+        # Local main may lag the reviewed PR base. Verify both before switching.
+        reviewed = s.get("reviews", {}).get("merge", {}).get("base")
+        guard(reviewed, "merge_review_required")
+        require_review(s, "merge", data["branch"], reviewed, args.base)
+        guard(git(root, "merge-base", "--is-ancestor", reviewed, target).returncode == 0,
+              "reviewed_base_not_integrated")
     else:
+        require_review(s, "merge", data["branch"], args.main, args.base)
         guard(not args.merged_pr and target == args.base, "expected_approved_task_head")
     guard(git(root, "merge-base", "--is-ancestor", args.main, target).returncode == 0,
           "not_fast_forward")

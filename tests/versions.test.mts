@@ -5,6 +5,7 @@ import { writeFileSync, readFileSync, existsSync, mkdtempSync, rmSync, realpathS
 import { tmpdir } from 'node:os'
 import { join, basename, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {recordReview} from './review-fixture.mts'
 
 const tools=fileURLToPath(new URL('../scripts/',import.meta.url))
 function fixture(t:TestContext, initialNote=false){
@@ -44,6 +45,7 @@ function fixture(t:TestContext, initialNote=false){
     const info=local('local_git',[p,'inspect'])
     const files=names.flatMap(f=>['--file',f])
     local('local_git',[p,'stage',...auth,...files])
+    recordReview(p,auth,'commit',info.head,git('write-tree'))
     return local('local_git',[p,'save',...auth,'--base',info.head,'--branch',info.branch,
       '--tree',git('write-tree'),'--message',message,...files]).head as string
   }
@@ -191,14 +193,19 @@ test('an older log entry must never be attached to the newest main commit',t=>{
 })
 
 test('the first commit may include a local note, and a missing retained branch is reported',t=>{
-  const {git,read,initial,history,pre,bare}=fixture(t,true)
+  const {git,write,save,read,initial,history,pre,bare}=fixture(t,true)
   assert.match(read('CHANGELOG.md'),/首次可用版本/)
   assert.equal(git('rev-list','--count','HEAD'),'1')
   assert.equal(git('tag','--list'),'')
   assert.equal(history(['audit','--head',initial]).changelog.pendingNotes,true)
   assert.equal(pre(['--base',initial],2).reason,'no_new_commits')
+  write('feature.mts','export const value = 1\n')
+  const next=save(['feature.mts'],'feat: second change')
   bare()
-  assert.equal(pre(['--remote','origin','--base',initial],2).reason,'verify_remote_baseline')
-  assert.equal(history(['audit','--head',initial,'--keep','release/1.0'],3).findings[0].rule,
+  assert.equal(pre(['--remote','origin','--base',next],2).reason,'verify_remote_baseline')
+  const incomplete=pre(['--remote','origin','--base',initial],2)
+  assert.ok(incomplete.blocked.some((item:any)=>item.rule==='verify_remote_baseline'))
+  assert.equal(git('rev-parse','HEAD'),next)
+  assert.equal(history(['audit','--head',next,'--keep','release/1.0'],3).findings[0].rule,
     'requested_branch_not_found')
 })

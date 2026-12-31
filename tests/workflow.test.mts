@@ -1,4 +1,6 @@
 import test, { type TestContext } from 'node:test'
+import { DatabaseSync } from 'node:sqlite'
+import {recordReview} from './review-fixture.mts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, writeFileSync, readFileSync, realpathSync, rmSync, lstatSync } from 'node:fs'
@@ -36,9 +38,13 @@ function fixture(t: TestContext) {
   const branch='feat/export'
   const auth=['--ticket',local(['claim','--task',branch]).ticket]
   const stage=(names:string[])=>['stage',...auth,...names.flatMap(f=>['--file',f])]
-  const save=(files:string[],base:string,current=branch)=>local(['save',...auth,'--base',base,
-    '--branch',current,'--message','test: record fixture','--tree',git('write-tree'),
-    ...files.flatMap(f=>['--file',f])])
+  const save=(files:string[],base:string,current=branch)=>{
+    const tree=git('write-tree')
+    recordReview(root,auth,'commit',base,tree)
+    return local(['save',...auth,'--base',base,
+      '--branch',current,'--message','test: record fixture','--tree',tree,
+      ...files.flatMap(f=>['--file',f])])
+  }
   const initial=['.gitattributes','.gitignore','AGENTS.md']
   local(stage(initial))
   const {head}=save(initial,'unborn','main')
@@ -147,12 +153,14 @@ test('a handoff preserves edits and only an approved fast-forward completes the 
   assert.equal(next.staged,1)
   assert.equal(local(['renew',...auth],2).reason,'writer_not_owner')
   const owner=['--ticket',next.ticket]
+  recordReview(root,owner,'commit',head,tree)
   const saved=local(['save',...owner,'--branch',branch,'--base',head,'--tree',tree,
     '--file',file,'--message','test: verify a local checkpoint'])
   assert.equal(local(['finish',...owner],2).reason,'handoff_until_integrated')
   const integrate=['integrate',...owner,'--base',saved.head,'--approved-target',saved.head]
   assert.equal(local([...integrate,'--main',saved.head],2).reason,'main_changed')
   assert.equal(git('rev-parse','main'),head)
+  recordReview(root,owner,'merge',head,saved.head,'independent')
   assert.equal(local([...integrate,'--main',head]).status,'integrated')
   assert.equal(local(['finish',...owner]).status,'done')
   assert.equal(git('branch','--show-current'),'main')
@@ -179,6 +187,8 @@ test('merge reminders follow final validation, survive handoff, and reset on a n
   const snapshot=git('write-tree')
   assert.equal(suggest(query(first.head).slice(0,-2)).action,'checks_pending')
   assert.equal(suggest([...query(first.head).slice(0,-1),'failed']).action,'checks_failed')
+  assert.equal(suggest(query(first.head)).action,'merge_review_required')
+  recordReview(root,auth,'merge',head,first.head,'independent')
   const ask=suggest(query(first.head))
   assert.equal(ask.action,'ask_merge')
   assert.equal(ask.commits,1)
@@ -199,8 +209,11 @@ test('merge reminders follow final validation, survive handoff, and reset on a n
   writeFileSync(join(root,'app.mts'),'export const x=2\n')
   assert.equal(suggest(query(first.head,owner)).action,'dirty')
   local(['stage',...owner,'--file','app.mts'])
+  recordReview(root,owner,'commit',first.head,git('write-tree'))
   const changed=local(['save',...owner,'--branch',first.branch,'--base',first.head,
     '--message','fix: revise','--tree',git('write-tree'),'--file','app.mts'])
+  assert.equal(suggest(query(changed.head,owner)).action,'merge_review_required')
+  recordReview(root,owner,'merge',head,changed.head,'independent')
   assert.equal(suggest(query(changed.head,owner)).action,'ask_merge')
   assert.equal(suggest([...query(changed.head,owner),'--record','asked','--id',ask.id],2).reason,'stale_decision')
   assert.equal(suggest(query(first.head,owner),2).reason,'head_changed')
@@ -213,6 +226,7 @@ test('merge reminder uses the real PR stage and never treats unknown status as p
   const result=save(['app.mts'],head)
   git('remote','add','origin',join(dirname(root),'remote.git'))
   git('update-ref','refs/remotes/origin/main',head)
+  recordReview(root,auth,'merge',head,result.head,'independent')
   const plan=(more:string[],code=0)=>{
     const r=spawnSync(process.execPath,[join(home,'scripts','merge-review.mts'),root,
       ...auth,'--base',head,'--head',result.head,'--checks','passed',...more],
@@ -232,4 +246,122 @@ test('merge reminder uses the real PR stage and never treats unknown status as p
   git('update-ref','refs/remotes/origin/main',result.head)
   assert.equal(plan(['--remote-state','ready',...pr],2).reason,'base_changed')
   assert.equal(git('rev-parse','main'),head)
+})
+
+test('review gates reject missing, stale and unresolved findings at commit and integration',t=>{
+  const {root,git,stage,local,head,auth}=fixture(t)
+  const branch='feat/export'
+  const file='auth.ts'
+  writeFileSync(join(root,file),'export const secure=true\n')
+  local(stage([file]))
+  const tree=git('write-tree')
+  const args=['save',...auth,'--branch',branch,'--base',head,'--tree',tree,'--message','feat: auth','--file',file]
+  assert.equal(local(args,2).reason,'commit_review_required')
+  assert.equal(git('rev-parse','HEAD'),head)
+  const rejected=recordReview(root,auth,'commit',head,tree,'author','P1')
+  assert.equal(rejected.status,'changes_required')
+  assert.equal(local(args,2).reason,'commit_review_required')
+  assert.equal(git('write-tree'),tree)
+  writeFileSync(join(root,file),'export const secure=false\n')
+  git('add','--',file)
+  const changed=git('write-tree')
+  assert.notEqual(changed,tree)
+  assert.equal(recordReview(root,auth,'commit',head,changed,'author',undefined,undefined,
+    rejected.id,true).reason,'stale_review_scope')
+  recordReview(root,auth,'commit',head,changed)
+  git('restore','--staged','--',file)
+  writeFileSync(join(root,file),'export const secure=true\n')
+  git('add','--',file)
+  assert.equal(local(args,2).reason,'commit_review_required')
+  writeFileSync(join(root,file),'export const secure=false\n')
+  git('add','--',file)
+  const receipt=local(args.map(arg=>arg===tree?changed:arg))
+  const target=receipt.head
+  const integrate=['integrate',...auth,'--base',target,'--main',head,'--approved-target',target]
+  assert.equal(local(integrate,2).reason,'merge_review_required')
+  const self=recordReview(root,auth,'merge',head,target,'author')
+  assert.equal(self.status,'independent_review_required')
+  for (let retry=0;retry<2;retry++) {
+    const other=recordReview(root,auth,'merge',head,target,'independent',undefined,'Fixture-Author')
+    assert.equal(other.status,'independent_review_required')
+  }
+  assert.equal(local(integrate,2).reason,'merge_review_required')
+  const pass=recordReview(root,auth,'merge',head,target,'independent')
+  assert.equal(pass.status,'passed')
+  assert.equal(pass.risk,'strict')
+  assert.equal(local(integrate).status,'integrated')
+})
+
+test('a push blocker survives changing the base and prevents direct integration',t=>{
+  const {root,local,git,save,stage,head,auth}=fixture(t)
+  writeFileSync(join(root,'app.mts'),'export const x=1\n')
+  local(stage(['app.mts']))
+  const tip=save(['app.mts'],head).head
+  recordReview(root,auth,'merge',head,tip,'independent')
+  recordReview(root,auth,'push','root',tip,'author','P1')
+  assert.equal(recordReview(root,auth,'push',head,tip,'author',undefined,undefined,undefined,true).reason,
+    'resolve_original_scope_first')
+  assert.equal(recordReview(root,auth,'push','root',tip,'author',undefined,undefined,undefined,true).reason,
+    'explain_prior_blockers')
+  assert.equal(local(['integrate',...auth,'--base',tip,'--main',head,'--approved-target',tip],2).reason,'push_changes_unresolved')
+  assert.equal(git('rev-parse','main'),head)
+})
+
+test('a verified PR can sync a local main which was behind its reviewed base',t=>{
+  const {root,local,git,save,stage,head,auth}=fixture(t)
+  const paths=['module.mts']
+  writeFileSync(join(root,paths[0]),'export const x=1\n')
+  local(stage(paths))
+  const upstream=save(paths,head).head
+  writeFileSync(join(root,paths[0]),'export const x=2\n')
+  local(stage(paths))
+  const tip=save(paths,upstream).head
+  git('remote','add','origin',join(dirname(root),'remote.git'))
+  git('update-ref','refs/remotes/origin/main',upstream)
+  recordReview(root,auth,'merge',upstream,tip,'independent')
+  git('update-ref','refs/remotes/origin/main',tip)
+  assert.equal(local(['integrate',...auth,'--base',tip,'--main',head,'--approved-target',tip,'--merged-pr']).status,'integrated')
+  assert.equal(git('rev-parse','main'),tip)
+})
+
+test('documentation-only review survives push, build files require independent review',t=>{
+  const {root,git,stage,save,local,head,auth}=fixture(t)
+  writeFileSync(join(root,'README.md'),'# Fixture\n')
+  local(stage(['README.md']))
+  const doc=save(['README.md'],head).head
+  assert.equal(recordReview(root,auth,'merge',head,doc,'author').risk,'light')
+  recordReview(root,auth,'push',head,doc)
+  assert.equal(local(['inspect']).coordination.reviews.merge.status,'passed')
+  writeFileSync(join(root,'CMakeLists.txt'),'project(example)\n')
+  local(stage(['CMakeLists.txt']))
+  const tip=save(['CMakeLists.txt'],doc).head
+  assert.equal(recordReview(root,auth,'merge',head,tip,'author').status,'independent_review_required')
+  assert.equal(recordReview(root,auth,'merge',head,tip,'independent',undefined,auth[1],undefined,true).reason,'reviewer_required')
+  assert.equal(git('rev-parse','main'),head)
+})
+
+test('selected previews and applied candidates permit scoped commit review while unselected work is blocked',t=>{
+  const {root,git,stage,local,head,auth}=fixture(t)
+  writeFileSync(join(root,'feature.ts'),'export const x=1\n')
+  local(stage(['feature.ts']))
+  const tree=git('write-tree')
+  // Model the states in this isolated fixture without writing real option directories.
+  const db=new DatabaseSync(join(root,'.git','git-pilot','state.sqlite3'))
+  try{
+    for(const [mode,choice,applied,ok] of [
+      ['preview',undefined,false,false],['preview','a',false,true],
+      ['code','a',false,false],['code','a',true,true],
+    ] as const){
+      const state=JSON.parse(String(db.prepare('SELECT data FROM pilot WHERE id=1').get()?.data))
+      state.options={mode,choice,applied,items:{a:{state:'ready'}}}
+      db.prepare('UPDATE pilot SET data=? WHERE id=1').run(JSON.stringify(state))
+      if(ok)assert.equal(recordReview(root,auth,'commit',head,tree).status,'passed')
+      else{
+        const result=spawnSync(process.execPath,[join(home,'scripts/review.mts'),root,'--phase','commit',
+          '--base',head,'--head',tree,...auth],{cwd:root,encoding:'utf8',windowsHide:true,timeout:25000})
+        assert.equal(result.status,2)
+        assert.equal(JSON.parse(result.stdout).reason,'collaboration_in_progress')
+      }
+    }
+  }finally{db.close()}
 })

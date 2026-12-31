@@ -107,7 +107,7 @@ def scan(root, mode, ref, files):
           code if re.fullmatch(r"[a-z_]{1,60}", code) else "privacy_scan_failed")
 
 
-def commit(root, meta, args):
+def commit(root, meta, args, state):
     expected = (args.branch, args.base)
     guard(current(root) == expected, "branch_or_head_changed")
     paths = set(args.file)
@@ -115,6 +115,7 @@ def commit(root, meta, args):
     guard(all(allowed(path) for path in paths), "private_or_generated_path")
     guard(read(root, "write-tree") == args.tree, "staged_tree_changed")
     scan(root, "tree", args.tree, args.file)
+    desk.require_review(state, "commit", args.branch, args.base, args.tree)
     guard(args.message.strip() and "\n" not in args.message and "\r" not in args.message,
           "invalid_message")
     for hook in ("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"):
@@ -212,7 +213,7 @@ def dispatch(root, meta, args, state):
         guard(staged(root) == set(args.file), "check_staged_paths")
         status = "staged"
     elif action == "save":
-        args.saved = commit(root, meta, args)
+        args.saved = commit(root, meta, args, state)
         if pool:
             pool["jobs"][pool["queue"].pop(0)].update(state="saved", commit=args.saved)
         status = "saved"
@@ -285,6 +286,9 @@ def main():
             result["coordination"] = desk.public(state)
         # This is a cue for the host, never an approval. Check only at final acceptance.
         coordination = result["coordination"]
+        if args.action == "stage":
+            result["nextAction"] = "review_commit"
+            result["tree"] = read(root, "write-tree")
         if (coordination.get("state") in ("active", "paused")
                 and result.get("branch") not in (None, "main")
                 and result["branch"] == coordination.get("task")

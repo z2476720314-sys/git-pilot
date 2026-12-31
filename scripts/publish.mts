@@ -146,6 +146,11 @@ function publish(root:string,action:string,a:Args) {
     const state=JSON.parse(row.data)
     check(state.state==='active' && state.holder===hash(a.ticket) && state.branch===branch &&
       state.head===head && !state.verify && !state.options && !state.parallel,'coordinator_only')
+    const review=state.reviews?.push
+    check(review?.status==='passed' && review.head===head && review.branch===branch &&
+      review.base===(a.base??'root'),'push_review_required')
+    check(!state.reviewBlocks?.['merge:'+head],
+      'merge_changes_unresolved')
     check(before===readiness(root,a,url),'state_changed')
     // Record intent before transport. An interrupted attempt is not resubmitted.
     const attempt=join(dbdir,'push-'+hash(JSON.stringify([url,branch,head]))+'.json')

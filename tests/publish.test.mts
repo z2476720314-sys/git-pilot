@@ -6,6 +6,7 @@ import {basename,dirname,join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {fileURLToPath} from 'node:url'
 import {hash} from '../scripts/runtime.mts'
+import {recordReview} from './review-fixture.mts'
 
 const tools=fileURLToPath(new URL('../scripts/',import.meta.url))
 function project(t:TestContext){
@@ -44,6 +45,7 @@ function project(t:TestContext){
     const info=local(['inspect'])
     const paths=files.flatMap(f=>['--file',f])
     local(['stage',...auth,...paths])
+    recordReview(root,auth,'commit',info.head,git('write-tree'))
     return local(['save',...auth,...paths,'--message','feat: local update','--base',info.head,
       '--branch',info.branch,'--tree',git('write-tree')]).head as string
   }
@@ -84,7 +86,7 @@ test('three privacy gates reject private paths, raw data, staged replacements an
 })
 
 test('multiple verified local commits, first push and one bounded readback; no implicit tag push',t=>{
-  const {git,remote,write,save,target,auth,publish}=project(t)
+  const {root,git,remote,write,save,target,auth,publish}=project(t)
   write('app.ts','export const first=1\n')
   save(['app.ts'])
   write('app.ts','export const second=2\n')
@@ -97,6 +99,12 @@ test('multiple verified local commits, first push and one bounded readback; no i
   assert.equal(plan.commits,3)
   assert.equal(remote('for-each-ref'),'')
   const run=['--approved','--plan',plan.plan,...auth,...extra]
+  const missing=publish('push',head,run,2)
+  assert.equal(missing.reason,'push_review_required')
+  assert.equal(missing.attempts,0)
+  assert.equal(remote('for-each-ref'),'')
+  const scope=recordReview(root,auth,'push','root',head)
+  assert.equal(scope.commits,3)
   const receipt=publish('push',head,run)
   assert.equal(receipt.status,'pushed')
   assert.equal(receipt.attempts,1)
@@ -131,6 +139,7 @@ test('an interrupted push remains pending until a targeted readback; never repla
   git('remote','add','origin',target)
   const planned=publish('plan',initial)
   const args=['--approved','--plan',planned.plan,...auth]
+  recordReview(root,auth,'push','root',initial)
   const pending=hash(JSON.stringify([git('remote','get-url','origin'),'main',initial]))
   writeFileSync(join(root,'.git','git-pilot','push-'+pending+'.json'),'{"status":"pending"}')
   const duplicate=publish('push',initial,args,2)
