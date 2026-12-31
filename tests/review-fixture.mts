@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 
 const tool=fileURLToPath(new URL('../scripts/review.mts',import.meta.url))
 export function recordReview(root:string,auth:string[],phase:'commit'|'merge'|'push',
-                             base:string,head:string,role='author',severity?:string, reviewer?:string, reuse?:string, expectedFailure=false){
+                             base:string,head:string,role='author',severity?:string, reviewer?:string, reuse?:string, expectedFailure=false, author?:string){
   const rel=relative(resolve(tmpdir()),resolve(root))
   ok(!isAbsolute(rel) && /^pilot-(?:publish|versions|regression)-[^/\\]+[/\\](?:app|sample|repo)$/.test(rel))
   const coverage=Object.fromEntries(['correctness','coverage','failures','compatibility','security','performance','architecture']
@@ -17,7 +17,7 @@ export function recordReview(root:string,auth:string[],phase:'commit'|'merge'|'p
   const plan=spawnSync(process.execPath,args,{cwd:root,env,encoding:'utf8',timeout:30000,windowsHide:true})
   equal(plan.status,0,plan.stdout+plan.stderr)
   const scopeId=reuse??JSON.parse(plan.stdout).id
-  const input=JSON.stringify({scopeId,reviewer:reviewer??(role==='author'?'fixture-author':'fixture-other'),role,verdict:'pass',coverage,
+  const input=JSON.stringify({scopeId,author,reviewer:reviewer??(role==='author'?'fixture-author':'fixture-other'),role,verdict:'pass',coverage,
     findings:severity?[{severity,path:'auth.ts',summary:'simulated review finding'}]:[]})
   const res=spawnSync(process.execPath,[...args,'--record'],
     {encoding:'utf8',input,cwd:root,timeout:30000,windowsHide:true,

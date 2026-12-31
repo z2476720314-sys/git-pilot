@@ -111,14 +111,17 @@ function blockKey(phase:Phase,base:string,head:string){
   return phase==='commit'?phase+':'+base+':'+head:phase+':'+head
 }
 
+function validName(name:unknown):name is string {
+  return typeof name==='string' && /^[a-z0-9][a-z0-9_.-]{1,60}$/i.test(name)
+    && name!==args.ticket && !/^[0-9a-f]{40,}$/i.test(name)
+}
+
 function record(scope:ReturnType<typeof describe>,s:State,report:string):Receipt {
   const evidence=JSON.parse(report)
   check(evidence && typeof evidence==='object' && !Array.isArray(evidence),'bad_review_format')
   check(evidence.scopeId===scope.id,'stale_review_scope')
   const {reviewer,role,verdict,coverage,findings}=evidence
-  check(typeof reviewer==='string' && /^[a-z0-9][a-z0-9_.-]{1,60}$/i.test(reviewer)
-    && reviewer!==args.ticket && !/^[0-9a-f]{40,}$/i.test(reviewer)
-    && (role==='author'||role==='independent'),'reviewer_required')
+  check(validName(reviewer) && (role==='author'||role==='independent'),'reviewer_required')
   check(['pass','changes'].includes(verdict) && Array.isArray(findings) && findings.length<=200,'invalid_verdict')
   const key=blockKey(scope.phase,scope.base,scope.head)
   const previous=s.reviewBlocks?.[key]
@@ -142,7 +145,12 @@ function record(scope:ReturnType<typeof describe>,s:State,report:string):Receipt
       typeof coverage[t]==='string' && coverage[t].trim().length>=8),'review_evidence_required')
   }
   const authors=new Set(s.reviewAuthors??[])
-  if(role==='author' || scope.phase==='commit') authors.add(reviewer.toLowerCase())
+  if(role==='author')authors.add(reviewer.toLowerCase())
+  const independentCommit=scope.phase==='commit' && role==='independent'
+  if(independentCommit){
+    check(validName(evidence.author),'commit_author_required')
+    authors.add(evidence.author.toLowerCase())
+  }
   for(const name of Object.keys(s.parallel?.jobs??{}))authors.add(name.toLowerCase())
   s.reviewAuthors=[...authors]
   if(s.reviews?.merge && s.reviews.merge.risk!=='light' &&
@@ -155,7 +163,7 @@ function record(scope:ReturnType<typeof describe>,s:State,report:string):Receipt
   }
   const sameAuthor=authors.has(reviewer.toLowerCase())
   const status=blockers || verdict==='changes'?'changes_required':
-    scope.independent && (role!=='independent'||sameAuthor)?'independent_review_required':'passed'
+    (scope.independent || independentCommit) && (role!=='independent'||sameAuthor)?'independent_review_required':'passed'
   // Retain identifiers and counts, never source lines, credentials or raw review text.
   const receipt={id:scope.id,base:scope.base,branch:scope.branch,head:scope.head,risk:scope.risk,
     reviewer,role,status,digest:hash(report),blockers,warnings:findings.length-blockers,commits:scope.commits,

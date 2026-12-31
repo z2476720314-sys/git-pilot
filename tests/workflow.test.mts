@@ -292,6 +292,27 @@ test('review gates reject missing, stale and unresolved findings at commit and i
   assert.equal(local(integrate).status,'integrated')
 })
 
+test('an independent staged reviewer may review the merge but the actual author cannot',t=>{
+  const {root,local,git,stage,head,auth}=fixture(t)
+  const file='logic.ts'
+  writeFileSync(join(root,file),'export const value=1\n')
+  local(stage([file]))
+  const tree=git('write-tree')
+  const review=(author?:string,fail=false)=>recordReview(root,auth,'commit',head,tree,
+    'independent',undefined,'independent-reader',undefined,fail,author)
+  assert.equal(review(undefined,true).reason,'commit_author_required')
+  assert.equal(review(auth[1],true).reason,'commit_author_required')
+  const self=recordReview(root,auth,'commit',head,tree,'independent',undefined,'Task-Writer',
+    undefined,false,'task-writer')
+  assert.equal(self.status,'independent_review_required')
+  assert.equal(review('task-writer').status,'passed')
+  const tip=local(['save',...auth,'--base',head,'--branch','feat/export','--tree',tree,
+    '--message','feat: add logic','--file',file]).head
+  const merge=(reviewer:string)=>recordReview(root,auth,'merge',head,tip,'independent',undefined,reviewer)
+  assert.equal(merge('independent-reader').status,'passed')
+  assert.equal(merge('Task-Writer').status,'independent_review_required')
+})
+
 test('a push blocker survives changing the base and prevents direct integration',t=>{
   const {root,local,git,save,stage,head,auth}=fixture(t)
   writeFileSync(join(root,'app.mts'),'export const x=1\n')

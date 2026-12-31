@@ -49,11 +49,12 @@ $report = @{
     coverage = $evidenceByTopic
     findings = @($issues)
 }
+if ($phase -eq 'commit' -and $reviewerRole -eq 'independent') { $report.author = $actualAuthorId }
 $report | ConvertTo-Json -Depth 8 -Compress | node @reviewParams --record
 if ($LASTEXITCODE -ne 0) { throw '查看回执并处理未通过的审查' }
 ```
 
-- `reviewer` 使用稳定的非敏感短名。角色为 `author` 或 `independent`。如实声明身份，脚本会比对已记录的作者和分工标识，但不能验证一个新名字背后是谁。
+- `reviewer` 使用稳定的非敏感短名。角色为 `author` 或 `independent`。独立审查暂存树时另填实际实现者的 `author`，审查者未参与开发时可继续复审合并。脚本会比对已记录的作者和分工标识，但不能验证一个新名字背后是谁。
 - `verdict` 取 `pass` 或 `changes`。有 P0、P1 或要求修改时拦截，修复后重新核对受影响范围。P2、P3 向用户说明处理结果和剩余风险。退出码 3 表示已记录但未通过，2 表示输入或状态有误，只有 `passed` 才继续。
 - 同一对象上的误报经复核排除时，报告补 `resolves` 对应 `unresolved.digest`，`resolution` 写具体排除证据。范围变化还须核对原范围并给出 `previousScopeId` 对应原记录的 id，不能缩小推送范围避开历史问题。实际缺陷先修复，若旧提交仍含敏感内容，暂停推送并单独处理。
 - 暂存树、提交、基线或风险变化时按新范围重审，禁止替换旧报告的 ID。报告以 UTF-8 从标准输入传入，最多 64 KiB。协调数据库只保留范围、审查标识、摘要哈希、结论与计数等元数据。详细结论在会话中脱敏交付，交接时说明未解决项。
