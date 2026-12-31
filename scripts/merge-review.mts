@@ -23,6 +23,8 @@ function parse(){
 type Args=ReturnType<typeof parse>
 type Notice={id:string; scope:string; state:string; source:string; target:string; task:string; time:number}
 type State={state:string;holder:string;task:string;branch:string;head:string;verify?:unknown;
+  reviewBlocks?:Record<string,unknown>
+  reviews?:Record<string,{status:string;branch:string;head:string;base:string}>;
   parallel?:unknown;options?:unknown;revision:number;updated:number;mergeNotice?:Notice}
 function assess(root:string,a:Args,s:State){
   check(s.state==='active' && a.ticket && s.holder===hash(a.ticket),'coordinator_only')
@@ -76,6 +78,11 @@ function assess(root:string,a:Args,s:State){
   if(a.checks!=='passed')return idle(a.checks==='failed'?'checks_failed':'checks_pending')
   const files=zlist(git(root,'diff','--no-ext-diff','--no-textconv','--name-only','-z',base,head)).length
   if(!files)return idle('no_file_changes')
+  const merge=s.reviews?.merge
+  if(!merge || merge.branch!==branch || merge.head!==head || merge.base!==base ||
+     merge.status!=='passed')return idle('merge_review_required')
+  if(s.reviewBlocks?.['push:'+head])
+    return idle('push_changes_unresolved')
   const scope=hash(JSON.stringify([destination,branch,head,target,base]))
   const id=hash(JSON.stringify([scope,action,a.pr]))
   const prior=s.mergeNotice

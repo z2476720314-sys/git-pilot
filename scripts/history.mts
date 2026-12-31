@@ -54,7 +54,7 @@ function remoteSnapshot(root:string, remote:string, refs:Ref[], logged:string[])
   const github=/^https:\/\/github\.com\/[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+\/?$/
   const local=isAbsolute(fetch) && !/^[\\/]{2}/.test(fetch)
   check(fetch===push && fetch===original && !/[\r\n]/.test(fetch) && (github.test(fetch)||local),'unsafe_remote')
-  const query=new Set(refs.map(v=>v.ref))
+  const query=new Set(['refs/heads/main',...refs.map(v=>v.ref)])
   for(const version of logged){
     query.add('refs/tags/'+version)
     query.add('refs/tags/v'+version)
@@ -173,6 +173,7 @@ export function audit(root:string, head:string, branch:string, options:Options={
   const pendingNotes=pendingSections.some(h=>/^[-*+]\s+\S/m.test(text.slice(h.start,h.end)))
   const status=findings.some(f=>f.level==='block')?'blocked':findings.length?'manual_review':'ready_for_review'
   return {status,branch,head,roots,totalCommits:reachable.size,objectsChecked:!!options.checkObjects,
+    remoteMain:remote?.get('refs/heads/main')??null,
     target,remoteHead:old??null,pending,branches,tags,findings,
     changelog:{path:logPath??null,versions,pendingNotes}}
 }

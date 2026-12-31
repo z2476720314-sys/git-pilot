@@ -169,6 +169,8 @@ function review() {
   flush()
   const refactor=reviewRefactor(root,tree,base,paths,cache,full,block,warn)
   const history=audit(root,head,branch,{remote:a.remote,keep:a.keep,checkObjects:!base})
+  if(base && history.target==='new' && history.remoteMain!==base)
+    block('verify_remote_baseline',branch)
   if(base && history.remoteHead && history.remoteHead!==base && history.target!=='same')
     block('verify_remote_baseline',branch)
   for(const issue of history.findings){

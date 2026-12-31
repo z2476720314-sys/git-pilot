@@ -73,10 +73,10 @@ git -C $p diff --cached --check
 if ($LASTEXITCODE -ne 0) { throw '暂存检查失败' }
 $tree = git -C $p write-tree
 if ($LASTEXITCODE -ne 0 -or !$tree) { throw '无法锁定暂存树' }
-git -C $p diff --cached --no-renames
+git -C $p diff --cached --no-ext-diff --no-textconv --no-renames
 ```
 
-审阅上面的实际差异。确认内容通过验证且属于本任务后，用简洁提交标题 `$title` 保存。不要因出现新的 HEAD 就改写本阶段的预期基线。Git 身份缺姓名但已有 GitHub noreply 邮箱时，仅在本次命令取其用户名，不写全局设置。
+收到 `review_commit` 后，按[代码审查](code-review.md)用 `commit`、`$expectedHead`、`$staged.tree` 固定范围，核对与 `$tree` 相同。审阅上面的实际差异并记录通过结论。确认内容通过验证且属于本任务后，用简洁提交标题 `$title` 保存。不要因出现新的 HEAD 就改写本阶段的预期基线。Git 身份缺姓名但已有 GitHub noreply 邮箱时，仅在本次命令取其用户名，不写全局设置。
 
 ```powershell
 $saved = py -3 -B $g $p save --ticket $ticket --branch $branch --base $expectedHead --tree $tree --message $title @paths | ConvertFrom-Json
@@ -107,6 +107,7 @@ $verifyDir = $v.coordination.verify.path
 - 只有在授权范围内才建仓、推送、提 PR、合并、删分支、打标签、发包或部署。核对目标仓库与可见性、已审完整历史、远端基线和检查状态。新仓先明确首次要交付的完整版本，禁止仅推脚手架后报告完成。
 - 已有远端默认推同名任务分支。按[单分支发布手册](publishing.md)使用计划摘要和完整提交 SHA，结果不明时只按目标核对。多分支、标签遵循[版本手册](versions.md)。不得重复推送或绕过阻断。
 - 通过 GitHub 插件或 gh 按仓库、源、目标查现有 PR，复用同一任务的 PR。记录范围、测试、风险、回滚。合并需单独授权并核对 PR 头、评审和检查。核实 PR 已 MERGED，记录合并 SHA。Squash 时它可能不同于原任务 SHA。
+- 在发出合并提醒及执行整合前，以实际主线和任务 SHA 完成[合并审查](code-review.md)。远端合并前固定并复核 PR 两端，合并后按原审查基线核验回执。
 - 本地合入使用 `integrate --ticket 当前凭证 --base 任务SHA --main 本地主线旧SHA --approved-target 获准目标SHA`。仅限干净工作区、任务分支和已授权快进。纯本地目标为已验收任务 SHA。GitHub 合并后先核实 PR 回执和对应主线，按需更新 origin/main，确认一致后再附加 `--merged-pr`，目标为已核对的 origin/main。该选项仅声明已完成外部核实，不代替 GitHub 检查。命令不发起网络写入、不删除分支。
 - 复核主线真实入口和最终提交。清理分支前查独有提交、合并状态、占用及删除授权，不按年龄或名字强删。发布沿用项目版本规则与现有渠道，分别核实远端、下载包和本机运行版本。回退走新提交，保留历史。
 
