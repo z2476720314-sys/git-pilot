@@ -214,6 +214,25 @@ function folders(tree: Tree) {
   return names
 }
 
+const fileCommand = /(?:^|["'\x60\s;&|])(?:node|tsx|bun|python3?|py|bash|sh|pwsh)(?:\s+-[\w-]+)*\s+["']?([^\s"'\x60;|&]+\.(?:[cm]?[jt]sx?|py|ps1|sh))(?=$|[\s"'\x60;|&])/gi
+
+// A working path can still be an outdated documented entry point after a script switch.
+function declaredEntries(index: Index) {
+  const result=new Set<string>()
+  for(const [file,pkg] of index.packages){
+    const add=(spec:unknown)=>{
+      if(typeof spec!=='string')return
+      const name=localTarget(file,spec)
+      if(name && index.tree.has(name))result.add(name)
+    }
+    for(const spec of [pkg.main,pkg.types,pkg.module,...(typeof pkg.bin==='string'?[pkg.bin]:Object.values(pkg.bin??{}))])add(spec)
+    for(const value of Object.values(pkg.scripts??{})){
+      if(typeof value==='string')for(const match of value.matchAll(fileCommand))add(match[1])
+    }
+  }
+  return result
+}
+
 function manifestChecks(now:Index,old:Index,full:boolean, warn:Report) {
   for(const [file,pkg] of now.packages) {
     const prev=old.packages.get(file)
@@ -314,6 +333,14 @@ export function reviewRefactor(
     }
   }
   manifestChecks(now,old,full,warn)
+  const currentEntries=declaredEntries(now)
+  const retiredEntries=new Set<string>()
+  for(const name of declaredEntries(old)){
+    if(tree.has(name) && !currentEntries.has(name)){
+      retiredEntries.add(name)
+      if(!now.imports.has(name))warn('retired_entry_retained',name)
+    }
+  }
   for(const [file,id] of tree){
     if(!relevant(file) || !cache.has(id) || !(doc.test(file)||config.test(file)))continue
     const fresh=changed.has(file)||full
@@ -335,6 +362,7 @@ export function reviewRefactor(
         const prose=line.replace(/\x60[^\x60]*\x60/g,'')
         for(const m of prose.matchAll(/\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+["'][^"']*["'])?\s*\)/g)){
           const dest=localTarget(file,m[1]??m[2])
+          if(dest && retiredEntries.has(dest))warn('retired_entry_in_docs',file,n,dest)
           if(!dest || tree.has(dest) || presentDirs.has(dest))continue
           if(removed.has(dest)||priorDirs.has(dest))block('removed_doc_link',file,n,dest)
           else if(fresh)warn('missing_doc_link',file,n)
@@ -357,8 +385,9 @@ export function reviewRefactor(
       }
       if (!(markdown || /(?:^|\/)package\.json$|\.(?:ya?ml)$/i.test(file))) continue
       const startDir=markdown||file.startsWith('.github/')?pkgPath:file
-      for(const m of line.matchAll(/(?:^|["'\x60\s;&|])(?:node|tsx|bun|python3?|py|bash|sh|pwsh)(?:\s+-[\w-]+)*\s+["']?([^\s"'\x60;|&]+\.(?:[cm]?[jt]sx?|py|ps1|sh))(?=$|[\s"'\x60;|&])/gi)){
+      for(const m of line.matchAll(fileCommand)){
         const dest=localTarget(startDir,m[1])
+        if(markdown && dest && retiredEntries.has(dest))warn('retired_entry_in_docs',file,n,dest)
         if(!dest||tree.has(dest)) continue
         if(removed.has(dest))block('removed_command_target',file,n,dest)
         else if(full && !excluded.test(dest))warn('missing_command_target',file,n)
