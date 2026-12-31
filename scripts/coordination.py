@@ -127,6 +127,8 @@ def fingerprint(ticket):
 
 
 def bind(s, data):
+    if (s.get("branch"), s.get("head")) != (data["branch"], data["head"]):
+        s.pop("mergeNotice", None)
     s.update({k: data[k] for k in ("head", "branch", "staged", "changes")})
 
 

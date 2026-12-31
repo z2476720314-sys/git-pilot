@@ -160,3 +160,76 @@ test('a handoff preserves edits and only an approved fast-forward completes the 
   assert.equal(git('status','--porcelain'),'')
   assert.equal(git('remote'),'')
 })
+
+test('merge reminders follow final validation, survive handoff, and reset on a new SHA',t=>{
+  const {root,local,git,save,stage,head,auth}=fixture(t)
+  const suggest=(args:string[],code=0)=>{
+    const r=spawnSync(process.execPath,[join(home,'scripts','merge-review.mts'),root,...args],
+      {cwd:root,encoding:'utf8',windowsHide:true,timeout:25000})
+    assert.equal(r.status,code,'merge review exit status')
+    return JSON.parse(r.stdout)
+  }
+  const query=(at:string,owner=auth)=>[...owner,'--head',at,'--base',head,'--checks','passed']
+  assert.equal(suggest(query(head)).action,'already_included')
+  const paths=['app.mts']
+  writeFileSync(join(root,'app.mts'),'export const x=1\n')
+  local(stage(paths))
+  const first=save(paths,head)
+  assert.equal(first.nextAction,'assess_merge')
+  const snapshot=git('write-tree')
+  assert.equal(suggest(query(first.head).slice(0,-2)).action,'checks_pending')
+  assert.equal(suggest([...query(first.head).slice(0,-1),'failed']).action,'checks_failed')
+  const ask=suggest(query(first.head))
+  assert.equal(ask.action,'ask_merge')
+  assert.equal(ask.commits,1)
+  assert.equal(ask.files,1)
+  assert.equal(ask.branch,'feat/export')
+  assert.equal(ask.target,'main')
+  assert.equal(suggest([...query(first.head),'--authorized']).action,'already_authorized')
+  assert.equal(suggest([...query(first.head),'--record','asked','--id',ask.id]).action,'recorded')
+  local(['handoff',...auth,'--note','等待答复'])
+  const second=local(['claim'])
+  const owner=['--ticket',second.ticket]
+  assert.equal(suggest(query(first.head),2).reason,'coordinator_only')
+  assert.equal(suggest(query(first.head,owner)).action,'already_asked')
+  assert.equal(suggest([...query(first.head,owner),'--record','deferred','--id',ask.id]).action,'recorded')
+  assert.equal(suggest(query(first.head,owner)).action,'deferred')
+  assert.equal(git('write-tree'),snapshot)
+  assert.equal(git('rev-parse','main'),head)
+  writeFileSync(join(root,'app.mts'),'export const x=2\n')
+  assert.equal(suggest(query(first.head,owner)).action,'dirty')
+  local(['stage',...owner,'--file','app.mts'])
+  const changed=local(['save',...owner,'--branch',first.branch,'--base',first.head,
+    '--message','fix: revise','--tree',git('write-tree'),'--file','app.mts'])
+  assert.equal(suggest(query(changed.head,owner)).action,'ask_merge')
+  assert.equal(suggest([...query(changed.head,owner),'--record','asked','--id',ask.id],2).reason,'stale_decision')
+  assert.equal(suggest(query(first.head,owner),2).reason,'head_changed')
+})
+
+test('merge reminder uses the real PR stage and never treats unknown status as permission',t=>{
+  const {root,local,git,save,stage,head,auth}=fixture(t)
+  writeFileSync(join(root,'app.mts'),'export const x=1\n')
+  local(stage(['app.mts']))
+  const result=save(['app.mts'],head)
+  git('remote','add','origin',join(dirname(root),'remote.git'))
+  git('update-ref','refs/remotes/origin/main',head)
+  const plan=(more:string[],code=0)=>{
+    const r=spawnSync(process.execPath,[join(home,'scripts','merge-review.mts'),root,
+      ...auth,'--base',head,'--head',result.head,'--checks','passed',...more],
+      {cwd:root,encoding:'utf8',windowsHide:true,timeout:25000})
+    assert.equal(r.status,code)
+    return JSON.parse(r.stdout)
+  }
+  assert.equal(plan([]).action,'verify_remote')
+  assert.equal(plan(['--remote-state','unpublished']).action,'ask_push_pr_merge')
+  assert.equal(plan(['--remote-state','pushed','--remote-head',result.head]).action,'ask_pr_merge')
+  const pr=['--pr','42','--remote-head',result.head]
+  for (const state of ['draft','pending','blocked','closed','merged']){
+    assert.equal(plan(['--remote-state',state,...pr]).action,'pr_'+state)
+  }
+  assert.equal(plan(['--remote-state','ready',...pr]).action,'ask_pr_merge_only')
+  assert.equal(plan(['--remote-state','ready','--pr','42','--remote-head',head]).action,'verify_remote')
+  git('update-ref','refs/remotes/origin/main',result.head)
+  assert.equal(plan(['--remote-state','ready',...pr],2).reason,'base_changed')
+  assert.equal(git('rev-parse','main'),head)
+})

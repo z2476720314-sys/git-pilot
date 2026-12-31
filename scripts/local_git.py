@@ -283,14 +283,25 @@ def main():
             with desk.transaction(root) as state:
                 result = dispatch(root, ready(root), args, state)
             result["coordination"] = desk.public(state)
+        # This is a cue for the host, never an approval. Check only at final acceptance.
+        coordination = result["coordination"]
+        if (coordination.get("state") in ("active", "paused")
+                and result.get("branch") not in (None, "main")
+                and result["branch"] == coordination.get("task")
+                and not result.get("changes") and not result.get("staged")
+                and not any(coordination.get(k) for k in ("parallel", "options", "verify"))):
+            result["nextAction"] = "assess_merge"
         print(json.dumps(result))
         return 0
     except (Blocked, OSError, subprocess.SubprocessError, sqlite3.Error, ValueError) as error:
         reason = str(error) if isinstance(error, Blocked) else type(error).__name__
         uncertain = bool(args.started or args.saved or reason.startswith("unconfirmed") or
                          (args.action != "inspect" and not isinstance(error, Blocked)))
-        print(json.dumps({"status": "unconfirmed" if uncertain else "blocked",
-                          "reason": reason, "saved": args.saved}))
+        reply = {"status": "unconfirmed" if uncertain else "blocked",
+                 "reason": reason, "saved": args.saved}
+        if reason == "handoff_until_integrated":
+            reply["nextAction"] = "assess_merge"
+        print(json.dumps(reply))
         return 3 if uncertain else 2
 
 
