@@ -21,9 +21,9 @@ function next(r:Result,action:string){
   if(r.nextAction==='review_commit')return 'review_commit'
   if(c.parallel||c.options)return 'coordinate'
   if(r.staged)return 'check_index'
+  if(r.head==='unborn')return 'baseline'
   if(r.changes)return 'check_diff'
   if(r.status==='started')return 'develop'
-  if(r.head==='unborn')return 'baseline'
   if(r.branch==='main')return action==='integrate'?'verify_main':'check_branch'
   return r.nextAction??'develop'
 }
@@ -49,7 +49,9 @@ try{
   process.exitCode=result.status??3
 }catch{
   // A missing receipt does not establish whether a write took effect.
-  const uncertain=action!=='inspect' && (result.error as NodeJS.ErrnoException|undefined)?.code!=='ENOENT'
-  console.log(JSON.stringify({status:uncertain?'unconfirmed':'blocked',reason:'check_local_entry'}))
+  const usage=result.status===2 && !result.stdout && /^usage:/i.test(result.stderr??'')
+  const uncertain=!usage && action!=='inspect' && (result.error as NodeJS.ErrnoException|undefined)?.code!=='ENOENT'
+  console.log(JSON.stringify({status:uncertain?'unconfirmed':'blocked',
+    reason:usage?'check_arguments':'check_local_entry'}))
   process.exitCode=uncertain?3:2
 }

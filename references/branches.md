@@ -13,9 +13,9 @@
 
 仅在明确新建的独立目录操作，排除已有源码、仓库子目录、用户目录及工作区根。用 `py -3 -B scripts/init_project.py P --fact github` 预览，按真实需求调整或重复 fact，仅 eligible 时加 `--apply` 一次。已有项目不用重复初始化。保留 partial 状态并查明原因。若脚手架需要空目录，先在非 Git 临时目录生成再拣选源码。
 
-新项目的 `.git/git-pilot/managed` 是本机标记，`.git/info/exclude` 忽略根 AGENTS.md。该文件是换会话时的短提示。只按返回的 baseline 和审查过的源码首提，不按 created 暂存。旧标记 `<!-- git-pilot:v1 -->` 和 `<!-- new-project-git:v1 -->` 仍可用。不能直接删掉旧项目唯一的标记。
+新项目的 `.git/git-pilot/managed` 是本机标记，`.git/info/exclude` 忽略根 AGENTS.md。该文件是换会话时的短提示。只按返回的 baseline 和审查过的源码首提，不按 created 暂存。旧标记 `<!-- git-pilot:v1 -->` 和 `<!-- new-project-git:v1 -->` 仍可用。不能直接删掉旧项目唯一的标记。切换或合入遇到 `local_rules_conflict`，保留工作区并核对远端同名文件的用途。不要覆盖本机提示或自动移除团队规则。
 
-Agent 根据用户目标、实际代码、工作区和风险选择所有适用事实，传给 [init_project.py](scripts/init_project.py)。不让用户选档。新项目先看需求，后续每项任务重新评估。风险增加立即升级，同一任务不降档。不要按 Agent 数、工作树数或代码行数推断谁正在写入。
+Agent 根据用户目标、实际代码、工作区和风险选择所有适用事实，传给 [init_project.py](../scripts/init_project.py)。不让用户选档。新项目先看需求，后续每项任务重新评估。风险增加立即升级，同一任务不降档。不要按 Agent 数、工作树数或代码行数推断谁正在写入。
 
 | 档位 | 事实 | 分支与验收 |
 |---|---|---|

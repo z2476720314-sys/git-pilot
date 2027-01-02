@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const home = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-function fixture(t: TestContext) {
+function fixture(t: TestContext,begin=true) {
   const parent = realpathSync(tmpdir())
   const temp = mkdtempSync(join(parent, 'pilot-regression-'))
   t.after(() => {
@@ -37,6 +37,10 @@ function fixture(t: TestContext) {
   git('config','user.email','pilot-test@example.org')
   const branch='feat/export'
   const auth=['--ticket',local(['claim','--task',branch]).ticket]
+  if(!begin){
+    const init=JSON.parse(exec(process.execPath,[script('pilot.mts'),root,'renew',...auth]))
+    assert.equal(init.next,'baseline')
+  }
   const stage=(names:string[])=>['stage',...auth,...names.flatMap(f=>['--file',f])]
   const save=(files:string[],base:string,current=branch)=>{
     const tree=git('write-tree')
@@ -48,7 +52,7 @@ function fixture(t: TestContext) {
   const initial=['.gitattributes','.gitignore']
   local(stage(initial))
   const {head}=save(initial,'unborn','main')
-  local(['begin',...auth,'--branch',branch,'--base',head])
+  if(begin)local(['begin',...auth,'--branch',branch,'--base',head])
   return {root,local,team,git,stage,save,head,auth}
 }
 
@@ -65,6 +69,37 @@ test('new projects keep the bootstrap local and prevent accidental staging',t=>{
   assert.equal(local(['inspect']).status,'inspected')
 })
 
+test('local guidance survives a conflicting origin at begin and integration',t=>{
+  for(const opening of [true,false]){
+    const {root,local,git,auth,head,stage,save}=fixture(t,!opening)
+    const file=join(root,'AGENTS.md')
+    const personal='My local rules\n'
+    const branch='feat/export'
+    git('remote','add','origin',join(dirname(root),'origin.git'))
+    git('update-ref','refs/remotes/origin/main',head)
+    let tip=head
+    if(!opening){
+      writeFileSync(join(root,'feature.ts'),'export const n=1\n')
+      local(stage(['feature.ts']))
+      tip=save(['feature.ts'],head).head
+      recordReview(root,auth,'merge',head,tip,'independent')
+    }
+    // Construct the incoming tree without checking it out over the local file.
+    writeFileSync(file,'Upstream team rules\n')
+    git('add','-f','--','AGENTS.md')
+    const upstream=git('commit-tree',git('write-tree'),'-p',tip,'-m','fixture: add upstream rules')
+    git('restore','--staged','--','AGENTS.md')
+    writeFileSync(file,personal)
+    git('update-ref','refs/remotes/origin/main',upstream)
+    const args=opening?['begin',...auth,'--branch',branch,'--base',upstream,'--source','origin/main']:
+      ['integrate',...auth,'--base',tip,'--main',head,'--approved-target',upstream,'--merged-pr']
+    assert.equal(local(args,2).reason,'local_rules_conflict')
+    assert.equal(readFileSync(file,'utf8'),personal)
+    assert.equal(git('branch','--show-current'),opening?'main':branch)
+    assert.equal(git('rev-parse','HEAD'),tip)
+  }
+})
+
 test('compact routing preserves ownership, decisions and review scope across handoff',t=>{
   const {root,local,git,stage,head,auth}=fixture(t)
   const pilot=(...args:string[])=>{
@@ -73,6 +108,9 @@ test('compact routing preserves ownership, decisions and review scope across han
     return {code:result.status,...JSON.parse(result.stdout)}
   }
   assert.equal(pilot().next,'verify_owner')
+  const missing=pilot('save',...auth)
+  assert.equal(missing.code,2)
+  assert.equal(missing.reason,'check_arguments')
   assert.equal(pilot('claim','--task','feat/other').reason,'writer_busy')
   writeFileSync(join(root,'README.md'),'# Review\n')
   const staged=pilot(...stage(['README.md']))
