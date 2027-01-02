@@ -49,7 +49,7 @@ function project(t:TestContext){
     return local(['save',...auth,...paths,'--message','feat: local update','--base',info.head,
       '--branch',info.branch,'--tree',git('write-tree')]).head as string
   }
-  const initial=save(['AGENTS.md','.gitignore','.gitattributes','README.md','CHANGELOG.md'])
+  const initial=save(['.gitignore','.gitattributes','README.md','CHANGELOG.md'])
   for(const folder of [target,other])run('git',['init','-q','--bare','--template=','--initial-branch=main',folder])
   const publish=(action:string,h:string,extra:string[]=[],code=0)=>{
     const result=run(process.execPath,[join(tools,'publish.mts'),root,action,'--local-target',target,
@@ -85,6 +85,22 @@ test('three privacy gates reject private paths, raw data, staged replacements an
   assert.ok(!out.stdout.includes(secret))
 })
 
+test('forced local rules are blocked even after removal from the tip',t=>{
+  const {git,local,auth,target,initial,publish,remote}=project(t)
+  git('add','-f','--','AGENTS.md')
+  const rejected=local(['save',...auth,'--branch','main','--base',initial,
+    '--tree',git('write-tree'),'--message','test: local only','--file','AGENTS.md'],2)
+  assert.equal(rejected.reason,'local_agent_rules')
+  git('commit','-qm','test: synthetic local rules')
+  git('rm','--cached','--','AGENTS.md')
+  git('commit','-qm','test: remove local rules')
+  git('remote','add','origin',target)
+  const result=publish('plan',git('rev-parse','HEAD'),[],2)
+  assert.equal(result.reason,'preflight_blocked')
+  assert.equal(result.attempts,0)
+  assert.equal(remote('for-each-ref'),'')
+})
+
 test('multiple verified local commits, first push and one bounded readback; no implicit tag push',t=>{
   const {root,git,remote,write,save,target,auth,publish}=project(t)
   write('app.ts','export const first=1\n')
@@ -110,6 +126,7 @@ test('multiple verified local commits, first push and one bounded readback; no i
   assert.equal(receipt.attempts,1)
   assert.equal(remote('rev-parse','main'),head)
   assert.equal(remote('tag','--list'),'')
+  assert.equal(remote('log','--all','--format=%H','--','AGENTS.md'),'')
   assert.equal(publish('push',head,run).attempts,0)
   assert.equal(publish('verify',head).status,'confirmed')
 })

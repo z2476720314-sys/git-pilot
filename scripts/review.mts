@@ -22,7 +22,7 @@ type State = {
 
 const args=parseArgs({args:process.argv.slice(3),options:{
   phase:{type:'string'},base:{type:'string'},head:{type:'string'},ticket:{type:'string'},
-  record:{type:'boolean'},strict:{type:'boolean'}
+  record:{type:'boolean'},strict:{type:'boolean'},brief:{type:'boolean'}
 }}).values
 
 function context(root:string,phase:Phase,base:string,head:string,s:State){
@@ -49,6 +49,10 @@ function context(root:string,phase:Phase,base:string,head:string,s:State){
     }
   }
   return branch
+}
+
+function scopeId(root:string,s:State,phase:Phase,branch:string,base:string,head:string,risk:string){
+  return hash(JSON.stringify([root,s.task,phase,branch,base,head,risk]))
 }
 
 function describe(root:string,phase:Phase,base:string,head:string,branch:string,s:State){
@@ -89,7 +93,7 @@ function describe(root:string,phase:Phase,base:string,head:string,branch:string,
   const topics=['correctness','coverage']
   if(risk!=='light')topics.push('failures','compatibility')
   if(risk==='strict')topics.push('security','performance','architecture')
-  const id=hash(JSON.stringify([root,s.task,phase,branch,base,head,risk]))
+  const id=scopeId(root,s,phase,branch,base,head,risk)
   return {id,phase,branch,base,head,risk,independent,topics,signals:[...signals],
     files:paths,added,deleted,hasTests,
     commits:phase==='commit'?1:Number(git(root,'rev-list','--count',...range))}
@@ -195,22 +199,37 @@ try{
     check(typeof row?.data==='string','claim_first')
     const state:State=JSON.parse(row.data)
     const branch=context(root,phase,base,head,state)
-    const scope=describe(root,phase,base,head,branch,state)
-    if(args.record){
-      const receipt=record(scope,state,report)
-      check(context(root,phase,base,head,state)===branch,'scope_changed')
-      state.reviews={...state.reviews,[phase]:receipt}
-      state.updated=receipt.time
-      state.revision++
-      db.prepare('UPDATE pilot SET data=? WHERE id=1').run(JSON.stringify(state))
-      db.exec('COMMIT')
-      console.log(JSON.stringify(receipt))
-      if(receipt.status!=='passed')process.exitCode=3
+    const existing=state.reviews?.[phase]
+    const unresolved=state.reviewBlocks?.[blockKey(phase,base,head)]
+    const strict=args.strict || state.parallel || state.reviewStrict
+    // Only reuse an accepted review of the very same immutable objects. The live
+    // ownership, index, main and worktree checks above are never cached.
+    if(args.brief && !args.record && !unresolved && existing?.status==='passed' &&
+       (!strict || existing.risk==='strict') &&
+       existing.id===scopeId(root,state,phase,branch,base,head,existing.risk)){
+      console.log(JSON.stringify({status:'reused',id:existing.id,phase,risk:existing.risk,
+        commits:existing.commits,warnings:existing.warnings}))
     }else{
-      const unresolved=state.reviewBlocks?.[blockKey(phase,base,head)]
-      const existing=unresolved??state.reviews?.[phase]
-      console.log(JSON.stringify({...scope,previous:existing?.id===scope.id?existing:undefined,
-        unresolved}))
+      const scope=describe(root,phase,base,head,branch,state)
+      if(args.record){
+        const receipt=record(scope,state,report)
+        check(context(root,phase,base,head,state)===branch,'scope_changed')
+        state.reviews={...state.reviews,[phase]:receipt}
+        state.updated=receipt.time
+        state.revision++
+        db.prepare('UPDATE pilot SET data=? WHERE id=1').run(JSON.stringify(state))
+        db.exec('COMMIT')
+        console.log(JSON.stringify(args.brief && receipt.status==='passed'
+          ?{status:receipt.status,id:receipt.id,warnings:receipt.warnings}:receipt))
+        if(receipt.status!=='passed')process.exitCode=3
+      }else if(args.brief && !unresolved){
+        const {id,risk,topics,signals,independent,files,commits}=scope
+        console.log(JSON.stringify({status:'review_required',id,risk,topics,signals,independent,
+          files:files.length,commits}))
+      }else{
+        console.log(JSON.stringify({...scope,previous:existing?.id===scope.id?existing:undefined,
+          unresolved}))
+      }
     }
   }finally{db.close()}
 }catch(error){

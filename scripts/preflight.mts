@@ -2,7 +2,7 @@
 import { parseArgs } from 'node:util'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { check, git, raw, managed, noLink, status, zlist, secretPath, Blocked } from './runtime.mts'
+import { check, git, raw, managed, localRules, noLink, status, zlist, secretPath, Blocked } from './runtime.mts'
 import { relevant, reviewRefactor, treeAt } from './refactor.mts'
 import { audit } from './history.mts'
 import { bytesIssue, privacyIssue } from './privacy.mts'
@@ -35,7 +35,7 @@ function review() {
     'check_other_worktrees')
   const {values:a}=parseArgs({args:process.argv.slice(3), options:{
     head:{type:'string'}, branch:{type:'string'}, base:{type:'string'}, refactor:{type:'boolean'},
-    remote:{type:'string'}, keep:{type:'string',multiple:true}
+    brief:{type:'boolean'}, remote:{type:'string'}, keep:{type:'string',multiple:true}
   }})
   const {head,base,branch}=a
   const oid=/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
@@ -58,7 +58,7 @@ function review() {
     const blocked=issues.filter(f=>f.level==='block')
     const review=issues.filter(f=>f.level==='review')
     console.log(JSON.stringify({status:history.status,branch,head,base,commits:0,changedPaths:0,blobs:0,
-      history,blocked,review,blockCount:blocked.length,reviewCount:review.length}))
+      history:a.brief && !issues.length ? undefined : history,blocked,review,blockCount:blocked.length,reviewCount:review.length}))
     process.exitCode=blocked.length?2:review.length?3:0
     return
   }
@@ -83,6 +83,7 @@ function review() {
   const deltas=raw(root,['diff-tree','--stdin','-r','-m','--root','--no-commit-id','--no-abbrev',
     '--no-renames','--no-ext-diff','--raw','-z'],commits.join('\n')+'\n').toString('utf8')
   const rows=zlist(deltas)
+  const localOnly=localRules(root)
   const objects=new Map<string,string>()
   const paths=new Set<string>()
   for(let i=0;i<rows.length;i+=2){
@@ -91,6 +92,7 @@ function review() {
     check(fields.length===5 && fields[0].startsWith(':') && path && oid.test(fields[3]),'unexpected_diff_format')
     paths.add(path)
     if(fields[4]==='D') continue
+    if(localOnly && /^AGENTS\.md$/i.test(path))block('local_agent_rules',path)
     if(secretPath(path))block('private_path',path)
     if(/(^|\/)(dist|build|coverage|target|out|\.cache|\.idea|\.vscode|data|profiles?|uploads?|release|tmp|\.serena|\.claude)(\/|$)|\.(exe|dll|dmg|zip|7z|tgz|sqlite-wal|har|dump|bak|pdb|map)$/i.test(path))
       warn('inspect_generated_or_local_data',path)
@@ -182,7 +184,7 @@ function review() {
     !status(root),'workspace_changed_during_check')
   const result=blocks.length?'blocked':cautions.length?'manual_review':'ready_for_review'
   console.log(JSON.stringify({status:result,branch,head,base:base??null,commits:commits.length,
-    changedPaths:paths.size,blobs:objects.size,refactor,history,blockCount:blocks.length,reviewCount:cautions.length,
+    changedPaths:paths.size,blobs:objects.size,refactor,history:a.brief && !blocks.length && !cautions.length ? undefined : history,blockCount:blocks.length,reviewCount:cautions.length,
     blocked:blocks.slice(0,100),review:cautions.slice(0,100)}))
   process.exitCode=blocks.length?2:cautions.length?3:0
 }

@@ -9,8 +9,8 @@ import subprocess
 import sys
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
-FILES = {"AGENTS.md": "AGENTS.md", ".gitignore": "gitignore",
-         ".gitattributes": "gitattributes"}
+FILES = {".gitignore": "gitignore", ".gitattributes": "gitattributes"}
+LOCAL = b"git-pilot:local-v2"
 MARKERS = {b"<!-- git-pilot:v1 -->", b"<!-- new-project-git:v1 -->"}
 SMALL = {"local-only", "single-entry"}
 STANDARD = {"github", "shared", "service", "multi-module", "persistent", "integration"}
@@ -63,10 +63,17 @@ def check(root: Path) -> str:
         guard(not linked(root) and root.is_dir(), "linked_or_not_directory")
         if any(root.iterdir()):
             meta, rules = root / ".git", root / "AGENTS.md"
-            guard(os.path.lexists(meta) and not linked(meta)
-                  and rules.is_file() and not linked(rules), "existing_project")
-            with rules.open("rb") as stream:
-                guard(stream.readline(128).strip() in MARKERS, "unmanaged_project")
+            guard(os.path.lexists(meta) and not linked(meta), "existing_project")
+            folder = meta / "git-pilot"
+            marker = folder / "managed"
+            guard(not os.path.lexists(folder) or not linked(folder), "linked_registry")
+            if os.path.lexists(marker):
+                guard(marker.is_file() and not linked(marker) and marker.stat().st_size < 64
+                      and marker.read_bytes().strip() == LOCAL, "invalid_local_marker")
+            else:
+                guard(rules.is_file() and not linked(rules), "existing_project")
+                with rules.open("rb") as stream:
+                    guard(stream.readline(128).strip() in MARKERS, "unmanaged_project")
             top = git(root, "rev-parse", "--show-toplevel")
             guard(top.returncode == 0 and Path(top.stdout.strip()).samefile(root),
                   "invalid_git_root")
@@ -119,6 +126,9 @@ def main() -> int:
         state = check(root)
         if args.apply and state == "eligible":
             templates = {f: (ASSETS / src).read_bytes() for f, src in FILES.items()}
+            templates[".git/info/exclude"] = b"/AGENTS.md\n"
+            templates["AGENTS.md"] = b"<!-- " + LOCAL + b" -->\n" + (ASSETS / "AGENTS.md").read_bytes()
+            templates[".git/git-pilot/managed"] = LOCAL + b"\n"
             if not root.exists():
                 root.mkdir()
                 changes.append("directory")
@@ -132,14 +142,21 @@ def main() -> int:
             head = git(root, "symbolic-ref", "HEAD")
             guard(head.returncode == 0 and head.stdout.strip() == "refs/heads/main",
                   "unexpected_initial_branch")
+            for name in ("info", "git-pilot"):
+                folder = root / ".git" / name
+                folder.mkdir(exist_ok=True)
+                guard(not linked(folder), "linked_registry")
             for dest, data in templates.items():
                 with (root / dest).open("xb") as stream:
                     changes.append(dest)
                     stream.write(data)
+            guard(git(root, "check-ignore", "--quiet", "--", "AGENTS.md").returncode == 0,
+                  "local_rules_not_ignored")
             guard(check(root) == "managed", "verification_failed")
             state = "created"
         print(json.dumps({"status": state, "created": changes,
-                          "workflow": workflow(root, state, args.fact)}))
+                          "workflow": workflow(root, state, args.fact),
+                          "baseline": list(FILES) if state == "created" else []}))
         return 0
     except (Blocked, OSError, subprocess.SubprocessError) as exc:
         reason = str(exc) if isinstance(exc, Blocked) else type(exc).__name__

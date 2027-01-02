@@ -2,7 +2,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { Blocked, check, exact, git, managed, noLink, raw, secretPath, zlist } from './runtime.mts'
+import { Blocked, check, exact, git, managed, localRules, noLink, raw, secretPath, zlist } from './runtime.mts'
 
 const limit=8*1024*1024
 const credential=/-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----|gh[pousr]_[a-zA-Z0-9]{30,}|github_pat_[a-zA-Z0-9_]{40,}|\bsk-[a-zA-Z0-9_-]{20,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bxox[baprs]-[a-zA-Z0-9-]{20,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}|https?:\/\/[^\s/:@]+:[^\s@]+@/i
@@ -11,6 +11,7 @@ const secretAssignment=/(?:^|[^\w])["']?(?:[\w-]+[_-])?(?:api[_-]?key|access[_-]
 const safe=/^(?:\$\{?[a-z_]\w*\}?|%[a-z_]\w*%|<[^>]+>|\*{3,}|x{3,}|changeme|dummy|example|none|null|placeholder|redacted|your_[\w-]+|(?:os\.getenv|os\.environ|settings\.|process\.env\.).*)$/i
 
 export function privacyIssue(text:string):string | undefined {
+  if(/^\uFEFF?<!-- git-pilot:local-v2 -->/.test(text))return 'local_agent_rules'
   if(credential.test(text))return 'privacy_secret'
   if(personalPath.test(text.replaceAll('\\','/')))return 'privacy_local_path'
   for(const found of text.matchAll(secretAssignment)){
@@ -27,6 +28,7 @@ export function bytesIssue(data:Buffer){
 
 function verify(root:string,mode:string,ref:string,files:string[]){
   check(files.length>0 && ['worktree','tree','commit'].includes(mode),'invalid_scan_mode')
+  if(files.some(f=>/^AGENTS\.md$/i.test(f)))check(!localRules(root),'local_agent_rules')
   for(const f of files)check(!secretPath(f),'privacy_path')
   if(mode==='worktree'){
     for(const file of files){

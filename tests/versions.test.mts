@@ -55,7 +55,7 @@ function fixture(t:TestContext, initialNote=false){
     const draft=history(note)
     assert.equal(history([...note,'--apply','--plan',draft.plan,...auth]).status,'updated')
   }
-  const initial=save(['AGENTS.md','.gitignore','.gitattributes','README.md',...(initialNote?['CHANGELOG.md']:[])],'chore: baseline')
+  const initial=save(['.gitignore','.gitattributes','README.md',...(initialNote?['CHANGELOG.md']:[])],'chore: baseline')
   const plan=(args:string[])=>history([...args,'--head',git('rev-parse','HEAD')])
   function apply(args:string[]){
     const info=plan(args)

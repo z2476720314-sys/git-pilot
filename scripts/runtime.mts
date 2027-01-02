@@ -31,6 +31,18 @@ export function noLink(path: string) {
   check(!stat?.isSymbolicLink(), 'linked_path')
   return stat
 }
+// New checkouts opt in locally. The original tracked marker remains readable.
+export function localRules(root:string) {
+  const folder=join(root,'.git','git-pilot')
+  const marker=join(folder,'managed')
+  if(!noLink(folder))return false
+  const file=noLink(marker)
+  if(!file)return false
+  check(file.isFile() && file.size<64 && readFileSync(marker,'utf8').trim()==='git-pilot:local-v2',
+    'invalid_local_marker')
+  return true
+}
+
 export function managed(path: string) {
   check(isAbsolute(path) && !path.split(/[\\/]/).includes('..'), 'absolute_project_path_required')
   for (const key of ['GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY',
@@ -40,11 +52,15 @@ export function managed(path: string) {
   const r = resolve(path)
   for (let p = r; dirname(p) !== p; p = dirname(p)) noLink(p)
   check(noLink(join(r,'.git'))?.isDirectory(), 'primary_only')
-  for (const rel of ['AGENTS.md','.gitignore','.gitattributes']) {
+  for (const rel of ['.gitignore','.gitattributes']) {
     check(noLink(join(r,rel))?.isFile(), 'unmanaged_repository')
   }
-  const marker = readFileSync(join(r,'AGENTS.md'),'utf8').split(/\r?\n/,1)[0].trim()
-  check(['<!-- git-pilot:v1 -->','<!-- new-project-git:v1 -->'].includes(marker), 'unmanaged_repository')
+  if(!localRules(r)){
+    const rules=join(r,'AGENTS.md')
+    check(noLink(rules)?.isFile(),'unmanaged_repository')
+    const marker=readFileSync(rules,'utf8').split(/\r?\n/,1)[0].trim()
+    check(['<!-- git-pilot:v1 -->','<!-- new-project-git:v1 -->'].includes(marker),'unmanaged_repository')
+  }
   check(realpathSync(git(r,'rev-parse','--show-toplevel')) === realpathSync(r) &&
     realpathSync(git(r,'rev-parse','--path-format=absolute','--git-common-dir')) === realpathSync(join(r,'.git')),
     'wrong_git_root')

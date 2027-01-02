@@ -39,11 +39,13 @@ Git 推送传输目标引用可达的提交。工作目录里删除某个文件�
 
 | 决策 | 文件和目录 |
 |---|---|
-| 通常纳入 | 业务源码、测试和脱敏夹具、可复现构建所需的脚本、依赖清单、项目采用的锁文件、数据库结构迁移、无秘密的配置样例、必要静态资源、README、经审查的 AGENTS.md、.gitignore、.gitattributes |
+| 通常纳入 | 业务源码、测试和脱敏夹具、可复现构建所需的脚本、依赖清单、项目采用的锁文件、数据库结构迁移、无秘密的配置样例、必要静态资源、README、.gitignore、.gitattributes |
 | 按用途审查 | .github/workflows/、部署脚本、容器配置、协作模板、第三方代码、模型、大图片、共享编辑器配置、LFS 指针、子模块引用、包管理器配置。检查权限、许可、引用地址与构建必要性 |
 | 排除 | .env 与真实配置、Token、私钥、证书私钥、浏览器会话、Cookie、数据库快照、店铺数据、客户订单、日志、缓存、备份、临时预览和其他 Agent 的活动记录 |
 | 默认走制品渠道 | exe、安装包、zip、dist、coverage、编译产物。仅在既有发布契约确实要求跟踪某些生成文件时精确列入 |
 | 保留在本机 | Git Pilot 数据库、租约、交接、文件摘要、试做产物、.codex_backup/、运行目录和未确认归属的文件 |
+
+新项目不提交根 AGENTS.md、协调数据库或本机标记。即使强制添加后删除，旧提交也可能包含文件，须暂停推送并处理。已有仓库的共享规则按原项目约定审查。不要批量移除已跟踪的文件或改写历史。
 
 结合实际技术栈参考 [GitHub 的 gitignore 模板库](https://github.com/github/gitignore)。不要整体排除 tests、docs、.github、public 或所有 JSON 文件。用 `git check-ignore -v -- 相对路径` 检查具体规则，用 `git ls-files -- 相对路径` 判断是否已跟踪。公开和私有仓都要检查敏感数据。GitHub 对大文件的规则见[官方说明](https://docs.github.com/zh/repositories/working-with-files/managing-large-files/about-large-files-on-github)。
 
