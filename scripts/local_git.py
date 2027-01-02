@@ -58,16 +58,18 @@ def begin(root, args):
     ref = "refs/heads/main" if args.source == "main" else "refs/remotes/origin/main"
     guard(read(root, "rev-parse", "--verify", ref + "^{commit}") == args.base,
           "base_changed")
-    if current(root)[0] == args.branch:
+    branch, before = current(root)
+    if branch == args.branch:
         return "resumed"
-    guard(current(root)[0] == "main", "stay_on_current_task")
+    guard(branch == "main", "stay_on_current_task")
     guard(git(root, "show-ref", "--verify", "--quiet",
               "refs/heads/" + args.branch).returncode == 1, "review_existing_branch")
     guard(not read(root, "status", "--porcelain"), "preserve_edits_before_switch")
     guard(git(root, "merge-base", "--is-ancestor", "HEAD", args.base).returncode == 0,
           "review_local_main")
+    desk.protect_local_rules(root, before, args.base)
     args.started = True
-    read(root, "switch", "--no-track", "-c", args.branch, args.base)
+    read(root, "switch", "--no-overwrite-ignore", "--no-track", "-c", args.branch, args.base)
     guard(current(root) == (args.branch, args.base), "check_branch_result")
     return "started"
 

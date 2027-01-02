@@ -193,6 +193,15 @@ def require_review(s, phase, branch, base, head):
           phase + "_review_required")
 
 
+def protect_local_rules(root, *commits):
+    """Do not let a switch or fast-forward replace an ignored local bootstrap."""
+    if not (root / ".git" / "git-pilot" / "managed").is_file():
+        return
+    for commit in dict.fromkeys(commits):
+        names = output(root, "ls-tree", "--name-only", "-z", commit).split("\0")
+        guard(not any(n.casefold() == "agents.md" for n in names), "local_rules_conflict")
+
+
 def integrate(root, s, args, data):
     """Only fast-forward the same primary checkout to a separately approved commit."""
     guard(not data["changes"] and data["branch"] == s["task"] and
@@ -215,10 +224,11 @@ def integrate(root, s, args, data):
         guard(not args.merged_pr and target == args.base, "expected_approved_task_head")
     guard(git(root, "merge-base", "--is-ancestor", args.main, target).returncode == 0,
           "not_fast_forward")
+    protect_local_rules(root, args.base, args.main, target)
     args.started = True
-    output(root, "switch", "main")
+    output(root, "switch", "--no-overwrite-ignore", "main")
     guard(output(root, "rev-parse", "HEAD") == args.main, "unconfirmed_main_changed")
-    output(root, "merge", "--ff-only", target)
+    output(root, "merge", "--no-overwrite-ignore", "--ff-only", target)
     guard(output(root, "rev-parse", "HEAD") == target and
           output(root, "symbolic-ref", "HEAD") == "refs/heads/main", "unconfirmed_integration")
     return "integrated"

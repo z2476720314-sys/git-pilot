@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const home = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-function fixture(t: TestContext) {
+function fixture(t: TestContext,begin=true) {
   const parent = realpathSync(tmpdir())
   const temp = mkdtempSync(join(parent, 'pilot-regression-'))
   t.after(() => {
@@ -37,6 +37,10 @@ function fixture(t: TestContext) {
   git('config','user.email','pilot-test@example.org')
   const branch='feat/export'
   const auth=['--ticket',local(['claim','--task',branch]).ticket]
+  if(!begin){
+    const init=JSON.parse(exec(process.execPath,[script('pilot.mts'),root,'renew',...auth]))
+    assert.equal(init.next,'baseline')
+  }
   const stage=(names:string[])=>['stage',...auth,...names.flatMap(f=>['--file',f])]
   const save=(files:string[],base:string,current=branch)=>{
     const tree=git('write-tree')
@@ -45,19 +49,108 @@ function fixture(t: TestContext) {
       '--branch',current,'--message','test: record fixture','--tree',tree,
       ...files.flatMap(f=>['--file',f])])
   }
-  const initial=['.gitattributes','.gitignore','AGENTS.md']
+  const initial=['.gitattributes','.gitignore']
   local(stage(initial))
   const {head}=save(initial,'unborn','main')
-  local(['begin',...auth,'--branch',branch,'--base',head])
+  if(begin)local(['begin',...auth,'--branch',branch,'--base',head])
   return {root,local,team,git,stage,save,head,auth}
 }
+
+test('new projects keep the bootstrap local and prevent accidental staging',t=>{
+  const {root,local,git,stage}=fixture(t)
+  assert.equal(git('status','--porcelain'),'')
+  assert.equal(git('check-ignore','--','AGENTS.md'),'AGENTS.md')
+  assert.equal(git('ls-files','AGENTS.md'),'')
+  assert.ok(readFileSync(join(root,'AGENTS.md'),'utf8').length<350)
+  const before=git('write-tree')
+  writeFileSync(join(root,'.gitignore'),'!AGENTS.md\n')
+  assert.equal(local(stage(['AGENTS.md']),2).reason,'local_agent_rules')
+  assert.equal(git('write-tree'),before)
+  assert.equal(local(['inspect']).status,'inspected')
+})
+
+test('local guidance survives a conflicting origin at begin and integration',t=>{
+  for(const opening of [true,false]){
+    const {root,local,git,auth,head,stage,save}=fixture(t,!opening)
+    const file=join(root,'AGENTS.md')
+    const personal='My local rules\n'
+    const branch='feat/export'
+    git('remote','add','origin',join(dirname(root),'origin.git'))
+    git('update-ref','refs/remotes/origin/main',head)
+    let tip=head
+    if(!opening){
+      writeFileSync(join(root,'feature.ts'),'export const n=1\n')
+      local(stage(['feature.ts']))
+      tip=save(['feature.ts'],head).head
+      recordReview(root,auth,'merge',head,tip,'independent')
+    }
+    // Construct the incoming tree without checking it out over the local file.
+    writeFileSync(file,'Upstream team rules\n')
+    git('add','-f','--','AGENTS.md')
+    const upstream=git('commit-tree',git('write-tree'),'-p',tip,'-m','fixture: add upstream rules')
+    git('restore','--staged','--','AGENTS.md')
+    writeFileSync(file,personal)
+    git('update-ref','refs/remotes/origin/main',upstream)
+    const args=opening?['begin',...auth,'--branch',branch,'--base',upstream,'--source','origin/main']:
+      ['integrate',...auth,'--base',tip,'--main',head,'--approved-target',upstream,'--merged-pr']
+    assert.equal(local(args,2).reason,'local_rules_conflict')
+    assert.equal(readFileSync(file,'utf8'),personal)
+    assert.equal(git('branch','--show-current'),opening?'main':branch)
+    assert.equal(git('rev-parse','HEAD'),tip)
+  }
+})
+
+test('compact routing preserves ownership, decisions and review scope across handoff',t=>{
+  const {root,local,git,stage,head,auth}=fixture(t)
+  const pilot=(...args:string[])=>{
+    const result=spawnSync(process.execPath,[join(home,'scripts/pilot.mts'),root,...args],
+      {cwd:root,encoding:'utf8',windowsHide:true,timeout:30000})
+    return {code:result.status,...JSON.parse(result.stdout)}
+  }
+  assert.equal(pilot().next,'verify_owner')
+  const missing=pilot('save',...auth)
+  assert.equal(missing.code,2)
+  assert.equal(missing.reason,'check_arguments')
+  assert.equal(pilot('claim','--task','feat/other').reason,'writer_busy')
+  writeFileSync(join(root,'README.md'),'# Review\n')
+  const staged=pilot(...stage(['README.md']))
+  assert.equal(staged.next,'review_commit')
+  assert.equal(staged.tree,git('write-tree'))
+  const read=(...extra:string[])=>{
+    const r=spawnSync(process.execPath,[join(home,'scripts/review.mts'),root,
+      '--phase','commit','--head',git('write-tree'),'--base',head,'--brief',...extra],
+      {cwd:root,encoding:'utf8',timeout:30000,windowsHide:true})
+    return JSON.parse(r.stdout)
+  }
+  assert.equal(read(...auth).risk,'light')
+  const passed=recordReview(root,auth,'commit',head,staged.tree)
+  const reused=read(...auth)
+  assert.equal(reused.status,'reused')
+  assert.equal(reused.id,passed.id)
+  assert.equal(read(...auth,'--strict').risk,'strict')
+  assert.equal(read('--ticket','invalid').reason,'coordinator_only')
+  const parked=pilot('handoff',...auth,'--note','verify README')
+  assert.equal(parked.state,'paused')
+  const brief=pilot()
+  assert.equal(brief.next,'resume')
+  assert.equal(brief.note,'verify README')
+  assert.equal(brief.ticket,undefined)
+  assert.ok(JSON.stringify(brief).length<JSON.stringify(local(['inspect'])).length/2)
+  const session=pilot('claim')
+  assert.ok(session.ticket)
+  assert.equal(read('--ticket',session.ticket).status,'reused')
+  assert.equal(read(...auth).reason,'coordinator_only')
+  writeFileSync(join(root,'README.md'),'# Changed\n')
+  git('add','README.md')
+  assert.notEqual(read('--ticket',session.ticket).status,'reused')
+})
 
 test('an unchanged path in a mixed list never leaves a partial index',t=>{
   const {root,git,local,stage}=fixture(t)
   writeFileSync(join(root,'README.md'),'# Git Pilot fixture\n')
   const before=git('write-tree')
   // Return code and the real index both matter.
-  const args=stage(['README.md','AGENTS.md'])
+  const args=stage(['README.md','.gitignore'])
   let reply
   try {reply=local(args,2)}
   finally {assert.equal(git('write-tree'),before,'unexpected partial staging')}

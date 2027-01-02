@@ -14,12 +14,14 @@
 
 ```powershell
 $review = Join-Path $skillDir 'scripts/review.mts'
-$reviewParams = @($review,$p,'--phase',$phase,'--base',$reviewBase,'--head',$reviewHead,'--ticket',$ticket)
+$reviewParams = @($review,$p,'--phase',$phase,'--base',$reviewBase,'--head',$reviewHead,'--ticket',$ticket,'--brief')
 if ($strictTask) { $reviewParams += '--strict' }
 $scope = node @reviewParams | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or !$scope.id) { throw '核对任务、基线、协作状态和暂存区' }
 $scope
 ```
+
+精简回执的 files 是数量。遇到 `reused` 表示此前同一范围已通过，跳过重复阅读和记录，仍检查已知警告、发布计划和授权。首次审查必须看真实差异。需要原始路径和详细结论时去掉 `--brief` 只读查询。切换任务、阶段或基线，修改暂存树、提交或升档后重新审。实测结果只在代码、依赖、命令和环境都没变时复用，不能用本地缓存代替远端检查。
 
 严格任务令 `$strictTask` 为真。脚本还检查路径、二进制、分工和规模，触及 15 个文件或增删合计达到 500 行等情况自动升为严格。严格记录生效后同一任务不降档。文件名只能辅助判断，涉及权限、迁移、批量或外部写入等行为时即使文件名普通也要升级。
 
